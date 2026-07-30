@@ -275,16 +275,24 @@ checkCaps();
 // =====================================================================
 let renderer, scene, camera, reticle, session, refSpace, viewerSpace, hitTestSource;
 let reticleVisible = false, hasOverlay = false;
+let frameCount = 0, watchdog = null;
 
 function initThree() {
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.01, 40);
   const canvas = document.createElement('canvas');
+  canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:1;';
   document.body.appendChild(canvas);
   renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
   renderer.setPixelRatio(devicePixelRatio);
   renderer.setSize(innerWidth, innerHeight);
   renderer.xr.enabled = true;
+  // Three defaults to 'local-floor', but immersive-ar does NOT grant that space
+  // unless it's explicitly requested as a feature. Left at the default, three's
+  // internal requestReferenceSpace('local-floor') rejects inside setSession(),
+  // the XR animation loop never starts, and the screen sits on "Initialising..."
+  // forever with no camera. 'local' IS granted by default for immersive-ar.
+  renderer.xr.setReferenceSpaceType('local');
   scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.2));
 
   const ring = new THREE.RingGeometry(0.045, 0.058, 40).rotateX(-Math.PI / 2);
@@ -650,7 +658,7 @@ function configs(overlayRoot) {
       name: 'A: hit-test + depth + overlay + camera',
       init: {
         requiredFeatures: ['hit-test'],
-        optionalFeatures: ['depth-sensing', 'dom-overlay', 'camera-access'],
+        optionalFeatures: ['local-floor', 'depth-sensing', 'dom-overlay', 'camera-access'],
         domOverlay: { root: overlayRoot },
         depthSensing: depthCfg
       }
@@ -659,7 +667,7 @@ function configs(overlayRoot) {
       name: 'B: hit-test + depth + overlay',
       init: {
         requiredFeatures: ['hit-test'],
-        optionalFeatures: ['depth-sensing', 'dom-overlay'],
+        optionalFeatures: ['local-floor', 'depth-sensing', 'dom-overlay'],
         domOverlay: { root: overlayRoot },
         depthSensing: depthCfg
       }
@@ -668,7 +676,7 @@ function configs(overlayRoot) {
       name: 'C: hit-test + overlay',
       init: {
         requiredFeatures: ['hit-test'],
-        optionalFeatures: ['dom-overlay'],
+        optionalFeatures: ['local-floor', 'dom-overlay'],
         domOverlay: { root: overlayRoot }
       }
     },
@@ -722,19 +730,35 @@ async function startAR() {
     diag('Inferring features from the winning config (browser did not report enabledFeatures).', 'i');
   }
 
-  el('landing').style.display = 'none';
-  if (hasOverlay) overlay.classList.add('live');
-  else { initHud(); diag('No dom-overlay: falling back to an in-AR 3D text panel. Tap the screen to add points.', 'i'); }
+  // NOTE: do NOT hide the landing page yet. If setSession() or the reference
+  // space request fails, we need the diagnostics panel still on screen -- the
+  // previous version hid it first and left a frozen overlay with no explanation.
+  try {
+    await renderer.xr.setSession(session);
+    diag('renderer.xr.setSession OK', 's');
+  } catch (e) {
+    diag('renderer.xr.setSession FAILED: ' + e.name + ': ' + e.message, 'f');
+    diag('This is usually the reference-space type: three defaults to "local-floor", which immersive-ar does not grant unless requested. This build pins it to "local".', 'i');
+    try { session.end(); } catch (_) {}
+    session = null;
+    return;
+  }
 
-  await renderer.xr.setSession(session);
-
-  // reference space: prefer 'local', degrade gracefully
+  // reference space: prefer whatever three obtained, else degrade explicitly
   refSpace = renderer.xr.getReferenceSpace();
   if (!refSpace) {
     for (const t of ['local', 'local-floor', 'viewer']) {
-      try { refSpace = await session.requestReferenceSpace(t); diag('refSpace: ' + t); break; }
+      try { refSpace = await session.requestReferenceSpace(t); diag('refSpace: ' + t, 's'); break; }
       catch (e) { diag('refSpace ' + t + ' failed: ' + e.name, 'f'); }
     }
+  } else {
+    diag('refSpace from three: ok', 's');
+  }
+  if (!refSpace) {
+    diag('No usable reference space at all — cannot continue.', 'f');
+    try { session.end(); } catch (_) {}
+    session = null;
+    return;
   }
 
   try {
@@ -745,24 +769,43 @@ async function startAR() {
     diag('hit-test source FAILED: ' + e.name + ': ' + e.message + ' — corner tapping will not work.', 'f');
   }
 
+  if (camAccess) {
+    try { glBinding = new XRWebGLBinding(session, renderer.getContext()); }
+    catch (e) { camAccess = false; diag('XRWebGLBinding failed: ' + e.message, 'f'); }
+  }
+
+  // Only now commit to the AR UI.
+  el('landing').style.display = 'none';
+  if (hasOverlay) overlay.classList.add('live');
+  else { initHud(); diag('No dom-overlay: using an in-AR 3D text panel. Tap screen to add points.', 'i'); }
+
   if (hasOverlay) {
     el('depthTxt').textContent = depthAvailable
       ? 'depth: available' : 'depth: unavailable (corner tapping still fine)';
     if (!camAccess) el('detStat').textContent = 'camera access not granted';
   }
 
-  if (camAccess) {
-    try { glBinding = new XRWebGLBinding(session, renderer.getContext()); }
-    catch (e) { camAccess = false; diag('XRWebGLBinding failed: ' + e.message, 'f'); }
-  }
-
   session.addEventListener('end', onEnd);
   session.addEventListener('select', addPoint);
+
+  // Watchdog: if no XR frame arrives, bail back to the diagnostics screen rather
+  // than sitting on "Initialising..." indefinitely with no explanation.
+  frameCount = 0;
+  watchdog = setTimeout(() => {
+    if (frameCount === 0) {
+      diag('WATCHDOG: no XR frame arrived within 5s. The session opened but never produced frames — usually a reference-space or GL-layer problem.', 'f');
+      el('landing').style.display = 'flex';
+      el('overlay').classList.remove('live');
+      try { session && session.end(); } catch (_) {}
+    }
+  }, 5000);
+
   renderer.setAnimationLoop(onFrame);
 }
 
 function onEnd() {
   renderer.setAnimationLoop(null);
+  if (watchdog) { clearTimeout(watchdog); watchdog = null; }
   el('overlay').classList.remove('live');
   el('landing').style.display = 'flex';
   if (hudSprite) { scene.remove(hudSprite); hudSprite = null; hudCtx = null; }
@@ -775,6 +818,11 @@ el('exitBtn').addEventListener('click', () => session && session.end());
 
 function onFrame(t, frame) {
   if (!frame) return;
+  frameCount++;
+  if (frameCount === 1) {
+    if (watchdog) { clearTimeout(watchdog); watchdog = null; }
+    diag('first XR frame received — render loop is running', 's');
+  }
   const pose = refSpace ? frame.getViewerPose(refSpace) : null;
   let status = 'Tracking';
 
@@ -782,7 +830,8 @@ function onFrame(t, frame) {
     status = 'Tracking lost — move slowly';
     if (hasOverlay) { el('trackDot').className = 'dot warn'; el('trackTxt').textContent = status; }
   } else if (hasOverlay) {
-    el('trackDot').className = 'dot on'; el('trackTxt').textContent = status;
+    el('trackDot').className = 'dot on';
+    el('trackTxt').textContent = status + '  ·  f' + frameCount;
   }
 
   if (pose) {
