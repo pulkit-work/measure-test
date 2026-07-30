@@ -1,0 +1,866 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Fixture Measure — WebXR Test v2</title>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+  }
+}
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+
+<style>
+  :root{
+    --bg:#0b0d10; --panel:#14181d; --line:#232a31;
+    --ink:#e8edf1; --dim:#7c8894;
+    --accent:#5ee6a0; --warn:#e6b85e; --danger:#e65e5e; --info:#3d8bff;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;height:100%;background:var(--bg);color:var(--ink);
+    font-family:'SF Mono',ui-monospace,Menlo,Consolas,monospace;overscroll-behavior:none;}
+
+  #landing{position:fixed;inset:0;display:flex;flex-direction:column;padding:20px;
+    gap:12px;overflow-y:auto;z-index:10;}
+  #landing h1{font-size:18px;margin:0;}
+  #landing p{color:var(--dim);font-size:12.5px;line-height:1.55;margin:0;}
+  .caps{border:1px solid var(--line);border-radius:10px;padding:11px;background:var(--panel);}
+  .caps h2{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:0 0 7px;}
+  .cap{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;padding:3px 0;}
+  .cap b{font-weight:600;text-align:right;}
+  .ok{color:var(--accent);} .no{color:var(--danger);} .maybe{color:var(--warn);}
+  button{font-family:inherit;font-weight:600;border-radius:11px;border:1px solid var(--line);
+    background:#1b2128;color:var(--ink);font-size:14px;padding:13px 10px;}
+  button:active{transform:scale(.98);}
+  button:disabled{opacity:.35;}
+  button.primary{background:var(--accent);color:#06130d;border-color:var(--accent);}
+  button.wide{width:100%;}
+  #diag{font-size:10.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word;
+    color:var(--dim);max-height:34vh;overflow-y:auto;}
+  #diag .f{color:var(--danger);} #diag .s{color:var(--accent);} #diag .i{color:var(--warn);}
+  #copyBtn{font-size:11px;padding:8px;margin-top:8px;}
+
+  #overlay{position:fixed;inset:0;display:none;flex-direction:column;
+    justify-content:space-between;pointer-events:none;z-index:5;}
+  #overlay.live{display:flex;}
+  #overlay .bar{pointer-events:auto;}
+  #topbar{padding:calc(8px + env(safe-area-inset-top)) 10px 8px;
+    background:linear-gradient(rgba(0,0,0,.8),transparent);}
+  #topline{display:flex;align-items:center;gap:8px;}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:none;}
+  .dot.on{background:var(--accent);box-shadow:0 0 8px var(--accent);}
+  .dot.warn{background:var(--warn);box-shadow:0 0 8px var(--warn);}
+  #trackTxt{font-size:12px;font-weight:600;}
+  #exitBtn{margin-left:auto;width:32px;height:32px;padding:0;border-radius:50%;
+    background:rgba(20,24,29,.85);}
+  #depthTxt{font-size:10px;color:var(--dim);margin-top:4px;}
+  #botbar{padding:8px 10px calc(10px + env(safe-area-inset-bottom));
+    background:linear-gradient(transparent,rgba(0,0,0,.9) 22%);}
+  .modes{display:flex;gap:6px;margin-bottom:8px;}
+  .modes button{flex:1;font-size:11px;padding:9px 4px;}
+  .modes button.sel{background:var(--info);border-color:var(--info);color:#02132b;}
+  #hint{font-size:11px;color:var(--warn);margin-bottom:7px;min-height:14px;}
+  .acts{display:flex;gap:6px;margin-bottom:7px;}
+  #addBtn{flex:2;padding:16px 8px;font-size:15px;}
+  .acts button.sm{flex:1;font-size:11px;}
+  #results{background:rgba(11,13,16,.9);border:1px solid var(--line);border-radius:10px;
+    padding:9px 10px;font-size:11px;line-height:1.6;max-height:30vh;overflow-y:auto;}
+  #results .row{display:flex;justify-content:space-between;gap:10px;}
+  #results .row b{color:var(--accent);font-weight:600;}
+  #results .head{color:var(--dim);text-transform:uppercase;letter-spacing:.07em;
+    font-size:9px;margin:6px 0 3px;}
+  #results .bad b{color:var(--danger);}
+  #results .warnrow b{color:var(--warn);}
+  .detoggle{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--dim);margin-bottom:7px;}
+  .detoggle input{width:17px;height:17px;accent-color:var(--accent);}
+  #detStat{font-size:10px;color:var(--warn);}
+  #detCanvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:4;display:none;}
+</style>
+</head>
+<body>
+
+<div id="landing">
+  <h1>Fixture Measure — WebXR v2</h1>
+  <p>Tap real corners of an object to measure it, using your phone's AR tracking. This version reports exactly why AR fails if it does, instead of one vague error.</p>
+
+  <div class="caps">
+    <h2>Device check</h2>
+    <div class="cap"><span>Secure context (https)</span><b id="capSec">—</b></div>
+    <div class="cap"><span>navigator.xr present</span><b id="capXR">—</b></div>
+    <div class="cap"><span>immersive-ar supported</span><b id="capAR">—</b></div>
+    <div class="cap"><span>session features granted</span><b id="capFeat">—</b></div>
+  </div>
+
+  <button class="primary wide" id="startBtn" disabled>Start AR</button>
+
+  <div class="caps">
+    <h2>Diagnostics</h2>
+    <div id="diag">Press Start AR to run the config cascade.</div>
+    <button class="wide" id="copyBtn">Copy diagnostics</button>
+  </div>
+
+  <div class="caps">
+    <h2>Getting good numbers</h2>
+    <div style="font-size:12px;color:var(--dim);line-height:1.6">
+      1. <b style="color:var(--ink)">Move the phone around for ~5s first</b> — AR depth comes from motion parallax; measuring instantly gives bad results.<br><br>
+      2. Stand <b style="color:var(--ink)">1–2m back</b>. Google specifies best accuracy 0.5–5m, with error growing quadratically beyond.<br><br>
+      3. Aim the reticle at a corner, press <b style="color:var(--ink)">Add Point</b>.<br><br>
+      4. Expect <b style="color:var(--ink)">~1–3cm error</b> — fine for "is this 120 or 140cm", not for cutting materials.
+    </div>
+  </div>
+
+  <div class="caps" style="border-color:#3a2f1c">
+    <h2 style="color:var(--warn)">Requirements</h2>
+    <div style="font-size:12px;color:var(--dim);line-height:1.6">
+      • <b style="color:var(--ink)">Chrome on Android, served over HTTPS.</b> Opening the file directly (file://) will not work — WebXR needs a secure origin.<br><br>
+      • <b style="color:var(--ink)">Google Play Services for AR</b> must be installed (Play Store → search "Google Play Services for AR" → Update/Install).<br><br>
+      • iPhone/iOS Safari has no WebXR at all — it cannot work there.
+    </div>
+  </div>
+</div>
+
+<canvas id="detCanvas"></canvas>
+<div id="overlay">
+  <div class="bar" id="topbar">
+    <div id="topline">
+      <span class="dot" id="trackDot"></span>
+      <span id="trackTxt">Initialising…</span>
+      <button id="exitBtn">✕</button>
+    </div>
+    <div id="depthTxt">depth: —</div>
+  </div>
+
+  <div class="bar" id="botbar">
+    <div class="modes">
+      <button id="mRect" class="sel">Rect 4-pt</button>
+      <button id="mChain">Chain</button>
+      <button id="mHeight">Height 2-pt</button>
+    </div>
+    <div id="hint">Move phone a few seconds, then aim at a corner.</div>
+    <div class="acts">
+      <button class="primary" id="addBtn">＋ Add Point</button>
+      <button class="sm" id="undoBtn">Undo</button>
+      <button class="sm" id="clearBtn">Clear</button>
+    </div>
+    <div class="acts">
+      <button class="sm" id="confirmBtn" style="flex:1">✓ Confirm Measurement</button>
+    </div>
+    <div class="detoggle">
+      <input type="checkbox" id="detChk">
+      <label for="detChk">Object detection (experimental)</label>
+      <span id="detStat"></span>
+    </div>
+    <div id="results"><div class="head">no points yet</div></div>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+const el = id => document.getElementById(id);
+const set = (id, txt, cls) => { const n = el(id); n.textContent = txt; n.className = cls || ''; };
+
+// =====================================================================
+// Diagnostics log — the whole point of v2: make failures legible
+// =====================================================================
+const diagLines = [];
+function diag(msg, kind) {
+  diagLines.push({ msg, kind });
+  el('diag').innerHTML = diagLines
+    .map(l => `<span class="${l.kind || ''}">${l.msg}</span>`).join('\n');
+  el('diag').scrollTop = el('diag').scrollHeight;
+}
+el('copyBtn').addEventListener('click', async () => {
+  const txt = diagLines.map(l => l.msg).join('\n');
+  // navigator.clipboard is unavailable on restricted origins (content://, file://),
+  // so fall back to the old textarea+execCommand trick, and finally to just
+  // making the text selectable if even that is blocked.
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(txt);
+      el('copyBtn').textContent = 'Copied ✓';
+      return;
+    }
+    throw new Error('no clipboard api');
+  } catch (e) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      el('copyBtn').textContent = ok ? 'Copied ✓' : 'Copy blocked — long-press the text above to select it';
+    } catch (e2) {
+      el('copyBtn').textContent = 'Copy blocked — long-press the text above to select it';
+      el('diag').style.userSelect = 'text';
+    }
+  }
+});
+
+// =====================================================================
+// Capability detection
+// =====================================================================
+let arSupported = false;
+
+async function checkCaps() {
+  const secure = window.isSecureContext;
+  const proto = location.protocol;
+  const isLocalhost = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  // isSecureContext alone is NOT enough: content:// (opened from WhatsApp/Files/
+  // Drive) and file:// both report as "secure" but are not real web origins, so
+  // they get no WebXR, no camera and no clipboard. Check the protocol directly.
+  const realWebOrigin = proto === 'https:' || (proto === 'http:' && isLocalhost);
+
+  set('capSec', realWebOrigin ? 'yes' : 'NO — ' + proto, realWebOrigin ? 'ok' : 'no');
+  diag('UA: ' + navigator.userAgent);
+  diag('protocol: ' + proto + '   host: ' + (location.hostname || '(none)'));
+  diag('origin: ' + location.origin);
+  diag('isSecureContext: ' + secure + '   real web origin: ' + realWebOrigin);
+
+  if (!realWebOrigin) {
+    let how = '';
+    if (proto === 'content:') {
+      how = 'This page was opened straight out of another app (WhatsApp, Files, Drive, Gmail...) so it is running from a content:// URI, not a website. ' +
+            'Android gives those no WebXR, no camera and no clipboard, which is why AR and the Copy button both fail.';
+    } else if (proto === 'file:') {
+      how = 'This page was opened as a local file (file://). WebXR is not available to local files.';
+    } else {
+      how = 'This page is not on an https:// address.';
+    }
+    diag('BLOCKED: ' + how, 'f');
+    diag('FIX: host the file at a real https address and open THAT url in Chrome. ' +
+         'Quickest route: put this file in a GitHub repo named index.html, then ' +
+         'Settings -> Pages -> deploy from main branch, and open the ' +
+         'https://<you>.github.io/<repo>/ link on the phone.', 'i');
+    diag('Nothing is wrong with ARCore or with this page - it just cannot run from where it was opened.', 'i');
+    el('startBtn').textContent = 'Must be opened from an https:// URL';
+    return;
+  }
+  if (!('xr' in navigator)) {
+    set('capXR', 'NO', 'no');
+    diag('BLOCKED: navigator.xr missing. Not Chrome on Android, or WebXR disabled.', 'f');
+    el('startBtn').textContent = 'WebXR not available';
+    return;
+  }
+  set('capXR', 'yes', 'ok');
+
+  try {
+    arSupported = await navigator.xr.isSessionSupported('immersive-ar');
+    diag('isSessionSupported("immersive-ar") = ' + arSupported);
+  } catch (e) {
+    diag('isSessionSupported threw: ' + e.name + ': ' + e.message, 'f');
+  }
+
+  if (!arSupported) {
+    set('capAR', 'NO', 'no');
+    diag('BLOCKED: immersive-ar unsupported. Most likely Google Play Services for AR is missing/outdated, or the device is not ARCore-certified.', 'f');
+    el('startBtn').textContent = 'immersive-ar not supported';
+    return;
+  }
+  set('capAR', 'yes', 'ok');
+  el('startBtn').disabled = false;
+  diag('Ready. Individual features are only knowable once a session starts.', 'i');
+}
+checkCaps();
+
+// =====================================================================
+// Three.js
+// =====================================================================
+let renderer, scene, camera, reticle, session, refSpace, viewerSpace, hitTestSource;
+let reticleVisible = false, hasOverlay = false;
+
+function initThree() {
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.01, 40);
+  const canvas = document.createElement('canvas');
+  document.body.appendChild(canvas);
+  renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+  renderer.setPixelRatio(devicePixelRatio);
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.xr.enabled = true;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.2));
+
+  const ring = new THREE.RingGeometry(0.045, 0.058, 40).rotateX(-Math.PI / 2);
+  reticle = new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color: 0x5ee6a0 }));
+  reticle.matrixAutoUpdate = false;
+  reticle.visible = false;
+  scene.add(reticle);
+  reticle.add(new THREE.Mesh(
+    new THREE.SphereGeometry(0.006, 12, 12),
+    new THREE.MeshBasicMaterial({ color: 0xffffff })
+  ));
+}
+
+// ---- 3D HUD, used only when dom-overlay isn't granted ----
+let hudSprite = null, hudCanvas = null, hudCtx = null, hudTex = null, hudLast = 0;
+
+function initHud() {
+  hudCanvas = document.createElement('canvas');
+  hudCanvas.width = 900; hudCanvas.height = 900;
+  hudCtx = hudCanvas.getContext('2d');
+  hudTex = new THREE.CanvasTexture(hudCanvas);
+  hudSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: hudTex, transparent: true }));
+  hudSprite.scale.set(0.55, 0.55, 1);
+  scene.add(hudSprite);
+}
+
+function drawHud(lines, status) {
+  if (!hudCtx) return;
+  const c = hudCtx, W = hudCanvas.width;
+  c.clearRect(0, 0, W, W);
+  c.fillStyle = 'rgba(8,10,13,0.82)';
+  c.fillRect(0, 0, W, W);
+  c.font = 'bold 30px monospace';
+  c.fillStyle = '#5ee6a0';
+  c.fillText(status, 24, 48);
+  c.font = '26px monospace';
+  let y = 100;
+  c.fillStyle = '#7c8894';
+  c.fillText('tap screen = add point', 24, y); y += 40;
+  c.fillText('(no HTML overlay on this device)', 24, y); y += 46;
+  lines.forEach(l => {
+    if (y > W - 30) return;
+    if (l.t === 'head') { c.fillStyle = '#7c8894'; c.font = '22px monospace'; c.fillText(l.label.toUpperCase(), 24, y); y += 34; }
+    else if (l.t === 'note') { c.fillStyle = '#e6b85e'; c.font = '22px monospace'; wrap(c, l.label, 24, y, W - 48, 30); y += 30 * Math.ceil(l.label.length / 42) + 10; }
+    else {
+      c.font = '26px monospace';
+      c.fillStyle = '#e8edf1'; c.fillText(l.label, 24, y);
+      c.fillStyle = l.cls === 'bad' ? '#e65e5e' : l.cls === 'warnrow' ? '#e6b85e' : '#5ee6a0';
+      c.textAlign = 'right'; c.fillText(l.value, W - 24, y); c.textAlign = 'left';
+      y += 36;
+    }
+  });
+  hudTex.needsUpdate = true;
+}
+
+function wrap(c, text, x, y, maxW, lh) {
+  const words = text.split(' '); let line = '', yy = y;
+  for (const w of words) {
+    if (c.measureText(line + w).width > maxW) { c.fillText(line, x, yy); line = w + ' '; yy += lh; }
+    else line += w + ' ';
+  }
+  c.fillText(line, x, yy);
+}
+
+// =====================================================================
+// Measurement state
+// =====================================================================
+let mode = 'rect';
+const points = [];
+const markers = [];
+let lineObj = null, confirmed = false;
+const MODE_MAX = { rect: 4, chain: 99, height: 2 };
+
+function addMarker(v) {
+  const m = new THREE.Mesh(
+    new THREE.SphereGeometry(0.012, 16, 16),
+    new THREE.MeshBasicMaterial({ color: 0x5ee6a0 })
+  );
+  m.position.copy(v); scene.add(m); markers.push(m);
+}
+
+function redrawLines() {
+  if (lineObj) { scene.remove(lineObj); lineObj.geometry.dispose(); lineObj = null; }
+  if (points.length < 2) return;
+  const seq = points.slice();
+  if (mode === 'rect' && points.length === 4) seq.push(points[0]);
+  lineObj = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints(seq),
+    new THREE.LineBasicMaterial({ color: 0x3d8bff })
+  );
+  scene.add(lineObj);
+}
+
+function addPoint() {
+  // HUD-only mode: once a rect is complete, next tap restarts
+  if (!hasOverlay && mode === 'rect' && points.length >= 4) { clearAll(); return; }
+  if (!reticleVisible) { setHint('No surface found — aim at a textured surface, move phone slightly.'); return; }
+  if (points.length >= MODE_MAX[mode]) { setHint(`This mode takes ${MODE_MAX[mode]} points. Confirm or Clear.`); return; }
+  const v = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
+  points.push(v); addMarker(v); redrawLines();
+  confirmed = false; setHint('');
+}
+
+function undo() {
+  if (!points.length) return;
+  points.pop();
+  const m = markers.pop(); if (m) { scene.remove(m); m.geometry.dispose(); }
+  redrawLines(); confirmed = false;
+}
+
+function clearAll() {
+  points.length = 0;
+  markers.forEach(m => { scene.remove(m); m.geometry.dispose(); });
+  markers.length = 0;
+  redrawLines(); confirmed = false;
+  if (hasOverlay) el('results').innerHTML = '<div class="head">no points yet</div>';
+  setHint('');
+}
+
+function setHint(t) { if (hasOverlay) el('hint').textContent = t; }
+
+// =====================================================================
+// Measurement math + sanity checks
+// =====================================================================
+const dist = (a, b) => a.distanceTo(b);
+const cm = m => (m * 100).toFixed(1) + 'cm';
+
+function planeDeviation(a, b, c, p) {
+  const n = new THREE.Vector3().subVectors(b, a)
+    .cross(new THREE.Vector3().subVectors(c, a));
+  if (n.lengthSq() < 1e-12) return null;
+  n.normalize();
+  return Math.abs(new THREE.Vector3().subVectors(p, a).dot(n));
+}
+
+function buildReport() {
+  const R = [];
+  const row = (label, value, cls) => R.push({ t: 'row', label, value, cls });
+  const head = label => R.push({ t: 'head', label });
+  const note = (label, cls) => R.push({ t: 'note', label, cls });
+
+  if (!points.length) { head('no points yet'); return R; }
+
+  if (mode === 'height') {
+    head(`height — ${points.length}/2 pts`);
+    if (points.length === 2) {
+      const [p, q] = points;
+      const vert = Math.abs(q.y - p.y);
+      const horiz = Math.hypot(q.x - p.x, q.z - p.z);
+      row('vertical (height)', cm(vert));
+      row('straight-line 3D', cm(dist(p, q)));
+      row('horizontal offset', cm(horiz), horiz > 0.05 ? 'warnrow' : '');
+      if (horiz > 0.05) note(`Points aren't vertically stacked (${cm(horiz)} sideways). The height figure is the vertical component only — pick a floor point directly below the top point for a true height.`);
+    }
+  } else if (mode === 'chain') {
+    head(`chain — ${points.length} pts`);
+    let total = 0;
+    for (let i = 1; i < points.length; i++) {
+      const seg = dist(points[i - 1], points[i]); total += seg;
+      row('seg ' + i, cm(seg));
+    }
+    if (points.length > 2) row('total path', cm(total));
+  } else {
+    head(`rectangle — ${points.length}/4 pts`);
+    if (points.length >= 2) row('side A', cm(dist(points[0], points[1])));
+    if (points.length >= 3) row('side B', cm(dist(points[1], points[2])));
+    if (points.length === 4) {
+      const [p0, p1, p2, p3] = points;
+      const sA = dist(p0, p1), sB = dist(p1, p2), sC = dist(p2, p3), sD = dist(p3, p0);
+      row('side C', cm(sC)); row('side D', cm(sD));
+
+      head('sanity checks');
+      const opp = Math.max(
+        Math.abs(sA - sC) / Math.max(sA, sC) * 100,
+        Math.abs(sB - sD) / Math.max(sB, sD) * 100
+      );
+      row('opposite sides differ', opp.toFixed(1) + '%', opp > 8 ? 'bad' : opp > 4 ? 'warnrow' : '');
+
+      const diagM = dist(p0, p2), diagE = Math.hypot(sA, sB);
+      const diagErr = Math.abs(diagM - diagE) / diagE * 100;
+      row('diagonal measured', cm(diagM));
+      row('diagonal expected', cm(diagE));
+      row('Pythagoras error', diagErr.toFixed(1) + '%', diagErr > 8 ? 'bad' : diagErr > 4 ? 'warnrow' : '');
+
+      const diag2 = dist(p1, p3);
+      const dEq = Math.abs(diagM - diag2) / Math.max(diagM, diag2) * 100;
+      row('diagonals differ', dEq.toFixed(1) + '%', dEq > 8 ? 'bad' : dEq > 4 ? 'warnrow' : '');
+
+      const dev = planeDeviation(p0, p1, p2, p3);
+      if (dev !== null) row('4th corner off-plane', cm(dev), dev > 0.04 ? 'bad' : dev > 0.02 ? 'warnrow' : '');
+
+      head('area');
+      row('approx area', (sA * sB).toFixed(3) + ' m²');
+
+      const worst = Math.max(opp, diagErr, dEq);
+      if (worst > 8) note('These corners do not form a consistent rectangle. Most likely a tapped point landed on a surface behind the object, or tracking drifted. Clear and retry after moving the phone more.');
+      else if (worst > 4) note('Mild inconsistency — usable, but re-tapping more precisely would tighten it.');
+      else note('Geometry is self-consistent — trustworthy as far as this method goes.');
+    }
+  }
+  if (confirmed) head('confirmed');
+  return R;
+}
+
+function renderReportDOM(R) {
+  el('results').innerHTML = R.map(l => {
+    if (l.t === 'head') return `<div class="head">${l.label}</div>`;
+    if (l.t === 'note') return `<div style="color:var(--warn);margin-top:5px">${l.label}</div>`;
+    return `<div class="row ${l.cls || ''}"><span>${l.label}</span><b>${l.value}</b></div>`;
+  }).join('');
+}
+
+// =====================================================================
+// Depth
+// =====================================================================
+let depthAvailable = false;
+
+function medianDepthOverRect(depthInfo, nx, ny, nw, nh, samples = 12) {
+  const vals = [];
+  for (let i = 0; i < samples; i++) {
+    for (let j = 0; j < samples; j++) {
+      const u = nx + (nw * (i + 0.5)) / samples;
+      const v = ny + (nh * (j + 0.5)) / samples;
+      if (u < 0 || u > 1 || v < 0 || v > 1) continue;
+      let m; try { m = depthInfo.getDepthInMeters(u, v); } catch (e) { continue; }
+      if (typeof m === 'number' && isFinite(m) && m > 0) vals.push(m);
+    }
+  }
+  if (vals.length / (samples * samples) < 0.15) return null;
+  vals.sort((a, b) => a - b);
+  const mid = vals.length >> 1;
+  return vals.length % 2 ? vals[mid] : (vals[mid - 1] + vals[mid]) / 2;
+}
+
+// =====================================================================
+// Object detection (experimental)
+// =====================================================================
+let detEnabled = false, cocoModel = null, camAccess = false;
+let detBusy = false, lastDet = 0, detections = [];
+let glBinding = null, readFbo = null, readCanvas = null, readCtx = null;
+
+el('detChk').addEventListener('change', async e => {
+  detEnabled = e.target.checked;
+  el('detCanvas').style.display = detEnabled ? 'block' : 'none';
+  if (!detEnabled) { detections = []; el('detStat').textContent = ''; return; }
+  if (!camAccess) { el('detStat').textContent = 'no camera access'; return; }
+  if (!cocoModel) {
+    el('detStat').textContent = 'loading…';
+    try { cocoModel = await cocoSsd.load(); el('detStat').textContent = 'ready'; }
+    catch (err) { el('detStat').textContent = 'model failed'; detEnabled = false; }
+  }
+});
+
+function grabCameraFrame(view, gl) {
+  if (!view.camera || !glBinding) return null;
+  const tex = glBinding.getCameraImage(view.camera);
+  if (!tex) return null;
+  const w = view.camera.width, h = view.camera.height;
+  if (!readFbo) readFbo = gl.createFramebuffer();
+  if (!readCanvas) {
+    readCanvas = document.createElement('canvas');
+    readCtx = readCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  const tw = 320, th = Math.round((h / w) * 320);
+  readCanvas.width = tw; readCanvas.height = th;
+
+  const prev = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, readFbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, prev); return null;
+  }
+  const px = new Uint8Array(w * h * 4);
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, prev);
+
+  const full = document.createElement('canvas');
+  full.width = w; full.height = h;
+  const fctx = full.getContext('2d');
+  const img = fctx.createImageData(w, h);
+  for (let y = 0; y < h; y++) {
+    const src = (h - 1 - y) * w * 4, dst = y * w * 4;
+    img.data.set(px.subarray(src, src + w * 4), dst);
+  }
+  fctx.putImageData(img, 0, 0);
+  readCtx.drawImage(full, 0, 0, tw, th);
+  return readCanvas;
+}
+
+function fovFromProjection(view) {
+  const p = view.projectionMatrix;
+  return { tanHalfX: 1 / p[0], tanHalfY: 1 / p[5] };
+}
+
+const bucketFor = m => m <= 0.30 ? 'XS' : m <= 0.60 ? 'S' : m <= 1.20 ? 'M' : m <= 2.00 ? 'L' : 'XL';
+
+function drawDetections() {
+  const c = el('detCanvas');
+  if (c.width !== innerWidth * devicePixelRatio) {
+    c.width = innerWidth * devicePixelRatio;
+    c.height = innerHeight * devicePixelRatio;
+  }
+  const ctx = c.getContext('2d');
+  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+  ctx.clearRect(0, 0, innerWidth, innerHeight);
+  ctx.font = 'bold 12px monospace';
+  detections.forEach(dt => {
+    const x = dt.nx * innerWidth, y = dt.ny * innerHeight;
+    const w = dt.nw * innerWidth, h = dt.nh * innerHeight;
+    ctx.strokeStyle = dt.dist != null ? '#5ee6a0' : '#e6b85e';
+    ctx.lineWidth = 2; ctx.strokeRect(x, y, w, h);
+    const label = dt.dist != null
+      ? `${dt.cls} · ${dt.bucket} · ${(dt.maxDim * 100).toFixed(0)}cm @ ${dt.dist.toFixed(2)}m`
+      : `${dt.cls} · no depth`;
+    const tw = ctx.measureText(label).width + 8;
+    ctx.fillStyle = 'rgba(6,19,13,.85)';
+    ctx.fillRect(x, Math.max(0, y - 17), tw, 17);
+    ctx.fillStyle = dt.dist != null ? '#5ee6a0' : '#e6b85e';
+    ctx.fillText(label, x + 4, Math.max(12, y - 5));
+  });
+}
+
+async function runDetection(view, gl, depthInfo) {
+  if (detBusy || !cocoModel) return;
+  const now = performance.now();
+  if (now - lastDet < 500) return;
+  lastDet = now; detBusy = true;
+  try {
+    const fc = grabCameraFrame(view, gl);
+    if (!fc) { el('detStat').textContent = 'no camera frame'; detBusy = false; return; }
+    const preds = await cocoModel.detect(fc);
+    const { tanHalfX, tanHalfY } = fovFromProjection(view);
+    detections = preds.filter(p => p.score > 0.5).map(p => {
+      const [bx, by, bw, bh] = p.bbox;
+      const nx = bx / fc.width, ny = by / fc.height, nw = bw / fc.width, nh = bh / fc.height;
+      let d = null, maxDim = 0, bucket = '?';
+      if (depthInfo) {
+        d = medianDepthOverRect(depthInfo, nx, ny, nw, nh);
+        if (d != null) {
+          maxDim = Math.max(2 * d * tanHalfX * nw, 2 * d * tanHalfY * nh);
+          bucket = bucketFor(maxDim);
+        }
+      }
+      return { cls: p.class, nx, ny, nw, nh, dist: d, maxDim, bucket };
+    });
+    el('detStat').textContent = detections.length + ' obj';
+  } catch (e) { el('detStat').textContent = 'detect error'; }
+  detBusy = false;
+}
+
+// =====================================================================
+// Session start — cascade of configs, each logged
+// =====================================================================
+el('startBtn').addEventListener('click', startAR);
+
+function configs(overlayRoot) {
+  const depthCfg = {
+    usagePreference: ['cpu-optimized'],
+    dataFormatPreference: ['luminance-alpha', 'float32']
+  };
+  return [
+    {
+      name: 'A: hit-test + depth + overlay + camera',
+      init: {
+        requiredFeatures: ['hit-test'],
+        optionalFeatures: ['depth-sensing', 'dom-overlay', 'camera-access'],
+        domOverlay: { root: overlayRoot },
+        depthSensing: depthCfg
+      }
+    },
+    {
+      name: 'B: hit-test + depth + overlay',
+      init: {
+        requiredFeatures: ['hit-test'],
+        optionalFeatures: ['depth-sensing', 'dom-overlay'],
+        domOverlay: { root: overlayRoot },
+        depthSensing: depthCfg
+      }
+    },
+    {
+      name: 'C: hit-test + overlay',
+      init: {
+        requiredFeatures: ['hit-test'],
+        optionalFeatures: ['dom-overlay'],
+        domOverlay: { root: overlayRoot }
+      }
+    },
+    { name: 'D: hit-test only', init: { requiredFeatures: ['hit-test'] } },
+    { name: 'E: bare immersive-ar (no features)', init: {} }
+  ];
+}
+
+async function startAR() {
+  if (!renderer) initThree();
+  const overlay = el('overlay');
+  overlay.addEventListener('beforexrselect', e => e.preventDefault());
+
+  diag('--- starting config cascade ---', 'i');
+  let chosen = null;
+
+  for (const cfg of configs(overlay)) {
+    try {
+      session = await navigator.xr.requestSession('immersive-ar', cfg.init);
+      chosen = cfg;
+      diag('OK  ' + cfg.name, 's');
+      break;
+    } catch (err) {
+      diag('FAIL ' + cfg.name + '  ->  ' + err.name + ': ' + err.message, 'f');
+    }
+  }
+
+  if (!session) {
+    diag('All configs failed, including bare immersive-ar.', 'f');
+    if (location.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+      diag('CAUSE: this page is on "' + location.protocol + '" rather than https:// — that alone blocks WebXR entirely. Host it properly and retry before suspecting anything else.', 'f');
+    } else {
+      diag('Origin looks fine (https), so the next thing to check is Google Play Services for AR: Play Store -> search "Google Play Services for AR" -> Update/Install, then retry.', 'i');
+    }
+    return;
+  }
+
+  const granted = session.enabledFeatures || [];
+  diag('enabledFeatures: ' + (granted.length ? granted.join(', ') : '(not reported by this browser)'));
+  set('capFeat', granted.length ? granted.join(', ') : 'unreported', 'ok');
+
+  hasOverlay = granted.includes('dom-overlay') || chosen.name.includes('overlay');
+  depthAvailable = granted.includes('depth-sensing');
+  camAccess = granted.includes('camera-access');
+
+  // If enabledFeatures isn't reported, infer from which config succeeded
+  if (!granted.length) {
+    hasOverlay = chosen.init.optionalFeatures?.includes('dom-overlay') ?? false;
+    depthAvailable = chosen.init.optionalFeatures?.includes('depth-sensing') ?? false;
+    camAccess = chosen.init.optionalFeatures?.includes('camera-access') ?? false;
+    diag('Inferring features from the winning config (browser did not report enabledFeatures).', 'i');
+  }
+
+  el('landing').style.display = 'none';
+  if (hasOverlay) overlay.classList.add('live');
+  else { initHud(); diag('No dom-overlay: falling back to an in-AR 3D text panel. Tap the screen to add points.', 'i'); }
+
+  await renderer.xr.setSession(session);
+
+  // reference space: prefer 'local', degrade gracefully
+  refSpace = renderer.xr.getReferenceSpace();
+  if (!refSpace) {
+    for (const t of ['local', 'local-floor', 'viewer']) {
+      try { refSpace = await session.requestReferenceSpace(t); diag('refSpace: ' + t); break; }
+      catch (e) { diag('refSpace ' + t + ' failed: ' + e.name, 'f'); }
+    }
+  }
+
+  try {
+    viewerSpace = await session.requestReferenceSpace('viewer');
+    hitTestSource = await session.requestHitTestSource({ space: viewerSpace });
+    diag('hit-test source ready', 's');
+  } catch (e) {
+    diag('hit-test source FAILED: ' + e.name + ': ' + e.message + ' — corner tapping will not work.', 'f');
+  }
+
+  if (hasOverlay) {
+    el('depthTxt').textContent = depthAvailable
+      ? 'depth: available' : 'depth: unavailable (corner tapping still fine)';
+    if (!camAccess) el('detStat').textContent = 'camera access not granted';
+  }
+
+  if (camAccess) {
+    try { glBinding = new XRWebGLBinding(session, renderer.getContext()); }
+    catch (e) { camAccess = false; diag('XRWebGLBinding failed: ' + e.message, 'f'); }
+  }
+
+  session.addEventListener('end', onEnd);
+  session.addEventListener('select', addPoint);
+  renderer.setAnimationLoop(onFrame);
+}
+
+function onEnd() {
+  renderer.setAnimationLoop(null);
+  el('overlay').classList.remove('live');
+  el('landing').style.display = 'flex';
+  if (hudSprite) { scene.remove(hudSprite); hudSprite = null; hudCtx = null; }
+  hitTestSource = null; session = null; glBinding = null; readFbo = null;
+  clearAll();
+  diag('--- session ended ---', 'i');
+}
+
+el('exitBtn').addEventListener('click', () => session && session.end());
+
+function onFrame(t, frame) {
+  if (!frame) return;
+  const pose = refSpace ? frame.getViewerPose(refSpace) : null;
+  let status = 'Tracking';
+
+  if (!pose) {
+    status = 'Tracking lost — move slowly';
+    if (hasOverlay) { el('trackDot').className = 'dot warn'; el('trackTxt').textContent = status; }
+  } else if (hasOverlay) {
+    el('trackDot').className = 'dot on'; el('trackTxt').textContent = status;
+  }
+
+  if (pose) {
+    const hits = hitTestSource ? frame.getHitTestResults(hitTestSource) : [];
+    if (hits.length) {
+      const hp = hits[0].getPose(refSpace);
+      reticle.visible = true;
+      reticle.matrix.fromArray(hp.transform.matrix);
+      reticleVisible = true;
+    } else { reticle.visible = false; reticleVisible = false; }
+
+    const view = pose.views[0];
+    let depthInfo = null;
+    if (depthAvailable && view) {
+      try { depthInfo = frame.getDepthInformation(view); } catch (e) { depthInfo = null; }
+      if (depthInfo && hasOverlay) {
+        const centre = medianDepthOverRect(depthInfo, 0.45, 0.45, 0.10, 0.10, 6);
+        el('depthTxt').textContent = centre != null
+          ? `depth at centre: ${centre.toFixed(2)}m`
+          : 'depth at centre: no valid data';
+      }
+    }
+
+    if (detEnabled && camAccess && cocoModel) {
+      runDetection(view, renderer.getContext(), depthInfo);
+      drawDetections();
+    }
+
+    // keep the HUD panel floating in front of the viewer
+    if (hudSprite) {
+      const p = pose.transform.position, o = pose.transform.orientation;
+      const q = new THREE.Quaternion(o.x, o.y, o.z, o.w);
+      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q).multiplyScalar(0.75);
+      hudSprite.position.set(p.x + fwd.x, p.y + fwd.y, p.z + fwd.z);
+    }
+  }
+
+  const R = buildReport();
+  if (hasOverlay) renderReportDOM(R);
+  else if (performance.now() - hudLast > 250) { hudLast = performance.now(); drawHud(R, status); }
+
+  renderer.render(scene, camera);
+}
+
+// =====================================================================
+// UI wiring
+// =====================================================================
+el('addBtn').addEventListener('click', addPoint);
+el('undoBtn').addEventListener('click', undo);
+el('clearBtn').addEventListener('click', clearAll);
+el('confirmBtn').addEventListener('click', () => {
+  const need = MODE_MAX[mode];
+  if (mode !== 'chain' && points.length < need) { setHint(`Need ${need} points (${points.length} so far).`); return; }
+  if (mode === 'chain' && points.length < 2) { setHint('Need at least 2 points.'); return; }
+  confirmed = true;
+  setHint('Confirmed — Clear to start another.');
+  markers.forEach(m => m.material.color.set(0x3d8bff));
+});
+
+function selMode(m, btn) {
+  mode = m;
+  ['mRect', 'mChain', 'mHeight'].forEach(id => el(id).classList.remove('sel'));
+  btn.classList.add('sel');
+  clearAll();
+  setHint(m === 'rect' ? 'Tap the 4 corners of one flat face.'
+    : m === 'height' ? 'Point 1 on the top surface, point 2 on the floor directly below.'
+    : 'Add points along a path.');
+}
+el('mRect').addEventListener('click', e => selMode('rect', e.target));
+el('mChain').addEventListener('click', e => selMode('chain', e.target));
+el('mHeight').addEventListener('click', e => selMode('height', e.target));
+
+addEventListener('resize', () => {
+  if (!renderer) return;
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
