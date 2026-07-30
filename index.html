@@ -79,7 +79,7 @@
   .detoggle{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--dim);margin-bottom:7px;}
   .detoggle input{width:17px;height:17px;accent-color:var(--accent);}
   #detStat{font-size:10px;color:var(--warn);}
-  #detCanvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:4;display:none;}
+  #detCanvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none;}
 </style>
 </head>
 <body>
@@ -124,8 +124,10 @@
   </div>
 </div>
 
-<canvas id="detCanvas"></canvas>
 <div id="overlay">
+  <!-- must live INSIDE the dom-overlay root: WebXR only composites this subtree
+       into the AR view, so a canvas outside it is drawn but never shown. -->
+  <canvas id="detCanvas"></canvas>
   <div class="bar" id="topbar">
     <div id="topline">
       <span class="dot" id="trackDot"></span>
@@ -152,7 +154,7 @@
     </div>
     <div class="detoggle">
       <input type="checkbox" id="detChk">
-      <label for="detChk">Object detection (experimental)</label>
+      <label for="detChk">Object detection — OFF (tap to enable)</label>
       <span id="detStat"></span>
     </div>
     <div id="results"><div class="head">no points yet</div></div>
@@ -536,13 +538,24 @@ let glBinding = null, readFbo = null, readCanvas = null, readCtx = null;
 
 el('detChk').addEventListener('change', async e => {
   detEnabled = e.target.checked;
+  document.querySelector('label[for="detChk"]').textContent =
+    detEnabled ? 'Object detection — ON' : 'Object detection — OFF (tap to enable)';
   el('detCanvas').style.display = detEnabled ? 'block' : 'none';
-  if (!detEnabled) { detections = []; el('detStat').textContent = ''; return; }
+  if (!detEnabled) { detections = []; el('detStat').textContent = 'available — tick to enable'; return; }
   if (!camAccess) { el('detStat').textContent = 'no camera access'; return; }
   if (!cocoModel) {
-    el('detStat').textContent = 'loading…';
-    try { cocoModel = await cocoSsd.load(); el('detStat').textContent = 'ready'; }
-    catch (err) { el('detStat').textContent = 'model failed'; detEnabled = false; }
+    el('detStat').textContent = 'loading model…';
+    diag('loading COCO-SSD model…', 'i');
+    try {
+      cocoModel = await cocoSsd.load();
+      el('detStat').textContent = 'ready';
+      diag('COCO-SSD loaded', 's');
+    } catch (err) {
+      el('detStat').textContent = 'model load failed';
+      diag('COCO-SSD load FAILED: ' + err.message + ' (needs internet on first load)', 'f');
+      detEnabled = false;
+      e.target.checked = false;
+    }
   }
 });
 
@@ -673,6 +686,17 @@ function configs(overlayRoot) {
       }
     },
     {
+      // keeps camera-access (so object detection can still work) even when
+      // depth-sensing is what got rejected -- previously camera-access lived
+      // only in config A and was lost the moment depth failed.
+      name: 'B2: hit-test + overlay + camera (no depth)',
+      init: {
+        requiredFeatures: ['hit-test'],
+        optionalFeatures: ['local-floor', 'dom-overlay', 'camera-access'],
+        domOverlay: { root: overlayRoot }
+      }
+    },
+    {
       name: 'C: hit-test + overlay',
       init: {
         requiredFeatures: ['hit-test'],
@@ -782,7 +806,20 @@ async function startAR() {
   if (hasOverlay) {
     el('depthTxt').textContent = depthAvailable
       ? 'depth: available' : 'depth: unavailable (corner tapping still fine)';
-    if (!camAccess) el('detStat').textContent = 'camera access not granted';
+    // Make the detection state explicit rather than letting the user tick a box
+    // that can never do anything.
+    if (!camAccess) {
+      el('detChk').disabled = true;
+      el('detChk').checked = false;
+      el('detStat').textContent = 'unavailable: camera-access not granted';
+      diag('camera-access NOT granted -> object detection is disabled. Corner measuring is unaffected.', 'i');
+    } else {
+      el('detStat').textContent = 'available — tick to enable';
+      diag('camera-access granted -> object detection can be enabled.', 's');
+    }
+    if (!depthAvailable) {
+      diag('depth-sensing NOT granted -> detected objects will show boxes but no distance/size. Corner measuring still works, since it uses hit-test rather than depth.', 'i');
+    }
   }
 
   session.addEventListener('end', onEnd);
