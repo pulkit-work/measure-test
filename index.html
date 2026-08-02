@@ -3,14 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Fixture Measure — WebXR Test v2</title>
+<title>Fixture Measure — v3</title>
 
 <script type="importmap">
-{
-  "imports": {
-    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
-  }
-}
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
 </script>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
@@ -20,6 +16,7 @@
     --bg:#0b0d10; --panel:#14181d; --line:#232a31;
     --ink:#e8edf1; --dim:#7c8894;
     --accent:#5ee6a0; --warn:#e6b85e; --danger:#e65e5e; --info:#3d8bff;
+    --violet:#a78bfa;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
   html,body{margin:0;padding:0;height:100%;background:var(--bg);color:var(--ink);
@@ -35,13 +32,13 @@
   .cap b{font-weight:600;text-align:right;}
   .ok{color:var(--accent);} .no{color:var(--danger);} .maybe{color:var(--warn);}
   button{font-family:inherit;font-weight:600;border-radius:11px;border:1px solid var(--line);
-    background:#1b2128;color:var(--ink);font-size:14px;padding:13px 10px;}
+    background:#1b2128;color:var(--ink);font-size:14px;padding:13px 10px;touch-action:manipulation;}
   button:active{transform:scale(.98);}
   button:disabled{opacity:.35;}
   button.primary{background:var(--accent);color:#06130d;border-color:var(--accent);}
   button.wide{width:100%;}
   #diag{font-size:10.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word;
-    color:var(--dim);max-height:34vh;overflow-y:auto;}
+    color:var(--dim);max-height:32vh;overflow-y:auto;user-select:text;}
   #diag .f{color:var(--danger);} #diag .s{color:var(--accent);} #diag .i{color:var(--warn);}
   #copyBtn{font-size:11px;padding:8px;margin-top:8px;}
 
@@ -49,114 +46,133 @@
     justify-content:space-between;pointer-events:none;z-index:5;}
   #overlay.live{display:flex;}
   #overlay .bar{pointer-events:auto;}
+  #detCanvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none;}
+  /* only active in Box mode; capturing pointers here also suppresses XR select,
+     which is what we want -- a drag must not also drop a corner point */
+  #dragLayer{position:absolute;inset:0;pointer-events:none;}
+  #dragLayer.on{pointer-events:auto;}
+  #dragRect{position:absolute;border:2px solid var(--violet);background:rgba(167,139,250,.13);
+    display:none;pointer-events:none;}
+
   #topbar{padding:calc(8px + env(safe-area-inset-top)) 10px 8px;
-    background:linear-gradient(rgba(0,0,0,.8),transparent);}
+    background:linear-gradient(rgba(0,0,0,.82),transparent);}
   #topline{display:flex;align-items:center;gap:8px;}
   .dot{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:none;}
   .dot.on{background:var(--accent);box-shadow:0 0 8px var(--accent);}
   .dot.warn{background:var(--warn);box-shadow:0 0 8px var(--warn);}
   #trackTxt{font-size:12px;font-weight:600;}
-  #exitBtn{margin-left:auto;width:32px;height:32px;padding:0;border-radius:50%;
-    background:rgba(20,24,29,.85);}
-  #depthTxt{font-size:10px;color:var(--dim);margin-top:4px;}
+  #exitBtn{margin-left:auto;width:44px;height:44px;padding:0;border-radius:50%;
+    background:rgba(58,29,29,.9);border-color:var(--danger);color:#ffb4b4;font-size:18px;}
+  #subTxt{font-size:10px;color:var(--dim);margin-top:4px;}
+
   #botbar{padding:8px 10px calc(10px + env(safe-area-inset-bottom));
-    background:linear-gradient(transparent,rgba(0,0,0,.9) 22%);}
-  .modes{display:flex;gap:6px;margin-bottom:8px;}
-  .modes button{flex:1;font-size:11px;padding:9px 4px;}
+    background:linear-gradient(transparent,rgba(0,0,0,.9) 20%);}
+  .modes{display:flex;gap:5px;margin-bottom:7px;}
+  .modes button{flex:1;font-size:10.5px;padding:9px 3px;}
   .modes button.sel{background:var(--info);border-color:var(--info);color:#02132b;}
-  #hint{font-size:11px;color:var(--warn);margin-bottom:7px;min-height:14px;}
-  .acts{display:flex;gap:6px;margin-bottom:7px;}
-  #addBtn{flex:2;padding:16px 8px;font-size:15px;}
+  .modes button.sel.boxsel{background:var(--violet);border-color:var(--violet);color:#160b33;}
+  #hint{font-size:11px;color:var(--warn);margin-bottom:6px;min-height:14px;}
+  .acts{display:flex;gap:5px;margin-bottom:6px;}
   .acts button.sm{flex:1;font-size:11px;}
-  #results{background:rgba(11,13,16,.9);border:1px solid var(--line);border-radius:10px;
-    padding:9px 10px;font-size:11px;line-height:1.6;max-height:30vh;overflow-y:auto;}
+  #results{background:rgba(11,13,16,.92);border:1px solid var(--line);border-radius:10px;
+    padding:9px 10px;font-size:11px;line-height:1.6;max-height:27vh;overflow-y:auto;}
   #results .row{display:flex;justify-content:space-between;gap:10px;}
   #results .row b{color:var(--accent);font-weight:600;}
   #results .head{color:var(--dim);text-transform:uppercase;letter-spacing:.07em;
     font-size:9px;margin:6px 0 3px;}
   #results .bad b{color:var(--danger);}
   #results .warnrow b{color:var(--warn);}
-  .detoggle{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--dim);margin-bottom:7px;}
-  .detoggle input{width:17px;height:17px;accent-color:var(--accent);}
-  #detStat{font-size:10px;color:var(--warn);}
-  #detCanvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none;}
+  .detrow{display:flex;align-items:center;gap:7px;font-size:10.5px;color:var(--dim);margin-bottom:6px;flex-wrap:wrap;}
+  .detrow input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);}
+  .detrow button{padding:5px 8px;font-size:10px;border-radius:7px;}
+  .detrow button.sel{background:var(--accent);color:#06130d;border-color:var(--accent);}
+  #detStat{color:var(--warn);}
 </style>
 </head>
 <body>
 
 <div id="landing">
-  <h1>Fixture Measure — WebXR v2</h1>
-  <p>Tap real corners of an object to measure it, using your phone's AR tracking. This version reports exactly why AR fails if it does, instead of one vague error.</p>
+  <h1>Fixture Measure — v3</h1>
+  <p>Tap anywhere on screen to mark corners (no more aiming the centre reticle), plus a drag-a-box mode for objects that have no flat surface to hit.</p>
 
   <div class="caps">
     <h2>Device check</h2>
-    <div class="cap"><span>Secure context (https)</span><b id="capSec">—</b></div>
-    <div class="cap"><span>navigator.xr present</span><b id="capXR">—</b></div>
-    <div class="cap"><span>immersive-ar supported</span><b id="capAR">—</b></div>
-    <div class="cap"><span>session features granted</span><b id="capFeat">—</b></div>
+    <div class="cap"><span>Real https origin</span><b id="capSec">—</b></div>
+    <div class="cap"><span>navigator.xr</span><b id="capXR">—</b></div>
+    <div class="cap"><span>immersive-ar</span><b id="capAR">—</b></div>
+    <div class="cap"><span>features granted</span><b id="capFeat">—</b></div>
+    <div class="cap"><span>tap-anywhere (transient hit-test)</span><b id="capTrans">—</b></div>
   </div>
 
   <button class="primary wide" id="startBtn" disabled>Start AR</button>
 
   <div class="caps">
     <h2>Diagnostics</h2>
-    <div id="diag">Press Start AR to run the config cascade.</div>
+    <div id="diag">Press Start AR.</div>
     <button class="wide" id="copyBtn">Copy diagnostics</button>
   </div>
 
   <div class="caps">
-    <h2>Getting good numbers</h2>
-    <div style="font-size:12px;color:var(--dim);line-height:1.6">
-      1. <b style="color:var(--ink)">Move the phone around for ~5s first</b> — AR depth comes from motion parallax; measuring instantly gives bad results.<br><br>
-      2. Stand <b style="color:var(--ink)">1–2m back</b>. Google specifies best accuracy 0.5–5m, with error growing quadratically beyond.<br><br>
-      3. Aim the reticle at a corner, press <b style="color:var(--ink)">Add Point</b>.<br><br>
-      4. Expect <b style="color:var(--ink)">~1–3cm error</b> — fine for "is this 120 or 140cm", not for cutting materials.
+    <h2>Which mode for which fixture</h2>
+    <div style="font-size:11.5px;color:var(--dim);line-height:1.7">
+      <b style="color:var(--info)">RECT / CHAIN / HEIGHT</b> — tap points directly on corners.
+      For posters, signage, tabletops, shelf panels. Anything with a flat face.<br><br>
+      <b style="color:var(--violet)">BOX</b> — drag a rectangle around the object; distance is read
+      from its <b style="color:var(--ink)">centre</b>, not its edges. For wall lights, hanging ball
+      fixtures, rounded things. Needed because a corner tap has no plane to land on and the ray
+      sails past onto the wall behind.<br><br>
+      <b style="color:var(--ink)">Why centre and not edges:</b> at an object's silhouette the depth
+      map blends "object at 1.2m" with "wall at 4m". Edges are the single worst place to sample.
+      The middle is stable.
     </div>
   </div>
 
-  <div class="caps" style="border-color:#3a2f1c">
-    <h2 style="color:var(--warn)">Requirements</h2>
-    <div style="font-size:12px;color:var(--dim);line-height:1.6">
-      • <b style="color:var(--ink)">Chrome on Android, served over HTTPS.</b> Opening the file directly (file://) will not work — WebXR needs a secure origin.<br><br>
-      • <b style="color:var(--ink)">Google Play Services for AR</b> must be installed (Play Store → search "Google Play Services for AR" → Update/Install).<br><br>
-      • iPhone/iOS Safari has no WebXR at all — it cannot work there.
+  <div class="caps">
+    <h2>Getting good numbers</h2>
+    <div style="font-size:11.5px;color:var(--dim);line-height:1.6">
+      Move the phone around ~5s first · stand 1–2m back · expect ~1–3cm error.<br>
+      Needs Chrome on Android over HTTPS. iOS has no WebXR.
     </div>
   </div>
 </div>
 
 <div id="overlay">
-  <!-- must live INSIDE the dom-overlay root: WebXR only composites this subtree
-       into the AR view, so a canvas outside it is drawn but never shown. -->
   <canvas id="detCanvas"></canvas>
+  <div id="dragLayer"><div id="dragRect"></div></div>
+
   <div class="bar" id="topbar">
     <div id="topline">
       <span class="dot" id="trackDot"></span>
       <span id="trackTxt">Initialising…</span>
       <button id="exitBtn">✕</button>
     </div>
-    <div id="depthTxt">depth: —</div>
+    <div id="subTxt">—</div>
   </div>
 
   <div class="bar" id="botbar">
     <div class="modes">
-      <button id="mRect" class="sel">Rect 4-pt</button>
+      <button id="mRect" class="sel">Rect 4pt</button>
       <button id="mChain">Chain</button>
-      <button id="mHeight">Height 2-pt</button>
+      <button id="mHeight">Height</button>
+      <button id="mBox">Box drag</button>
     </div>
-    <div id="hint">Move phone a few seconds, then aim at a corner.</div>
+
+    <div id="hint">Tap anywhere on a corner.</div>
+
     <div class="acts">
-      <button class="primary" id="addBtn">＋ Add Point</button>
       <button class="sm" id="undoBtn">Undo</button>
       <button class="sm" id="clearBtn">Clear</button>
+      <button class="sm" id="endBtn" style="background:#3a1d1d;border-color:var(--danger);color:#ffb4b4">End AR</button>
     </div>
-    <div class="acts">
-      <button class="sm" id="confirmBtn" style="flex:1">✓ Confirm Measurement</button>
-    </div>
-    <div class="detoggle">
+
+    <div class="detrow">
       <input type="checkbox" id="detChk">
-      <label for="detChk">Object detection — OFF (tap to enable)</label>
+      <label for="detChk">Detect</label>
+      <button id="detSingle" class="sel">1 obj</button>
+      <button id="detMulti">multi</button>
       <span id="detStat"></span>
     </div>
+
     <div id="results"><div class="head">no points yet</div></div>
   </div>
 </div>
@@ -167,357 +183,157 @@ import * as THREE from 'three';
 const el = id => document.getElementById(id);
 const set = (id, txt, cls) => { const n = el(id); n.textContent = txt; n.className = cls || ''; };
 
-// =====================================================================
-// Diagnostics log — the whole point of v2: make failures legible
-// =====================================================================
+// ============================ diagnostics ============================
 const diagLines = [];
 function diag(msg, kind) {
   diagLines.push({ msg, kind });
-  el('diag').innerHTML = diagLines
-    .map(l => `<span class="${l.kind || ''}">${l.msg}</span>`).join('\n');
+  el('diag').innerHTML = diagLines.map(l => `<span class="${l.kind || ''}">${l.msg}</span>`).join('\n');
   el('diag').scrollTop = el('diag').scrollHeight;
 }
 el('copyBtn').addEventListener('click', async () => {
   const txt = diagLines.map(l => l.msg).join('\n');
-  // navigator.clipboard is unavailable on restricted origins (content://, file://),
-  // so fall back to the old textarea+execCommand trick, and finally to just
-  // making the text selectable if even that is blocked.
   try {
     if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(txt);
-      el('copyBtn').textContent = 'Copied ✓';
-      return;
+      await navigator.clipboard.writeText(txt); el('copyBtn').textContent = 'Copied ✓'; return;
     }
-    throw new Error('no clipboard api');
+    throw 0;
   } catch (e) {
     try {
       const ta = document.createElement('textarea');
-      ta.value = txt;
-      ta.style.position = 'fixed'; ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(ta);
-      el('copyBtn').textContent = ok ? 'Copied ✓' : 'Copy blocked — long-press the text above to select it';
-    } catch (e2) {
-      el('copyBtn').textContent = 'Copy blocked — long-press the text above to select it';
-      el('diag').style.userSelect = 'text';
-    }
+      ta.value = txt; ta.style.cssText = 'position:fixed;opacity:0';
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand('copy'); document.body.removeChild(ta);
+      el('copyBtn').textContent = ok ? 'Copied ✓' : 'Blocked — long-press text to select';
+    } catch (e2) { el('copyBtn').textContent = 'Blocked — long-press text to select'; }
   }
 });
 
-// =====================================================================
-// Capability detection
-// =====================================================================
+// ============================ capabilities ============================
 let arSupported = false;
-
 async function checkCaps() {
-  const secure = window.isSecureContext;
   const proto = location.protocol;
-  const isLocalhost = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
-  // isSecureContext alone is NOT enough: content:// (opened from WhatsApp/Files/
-  // Drive) and file:// both report as "secure" but are not real web origins, so
-  // they get no WebXR, no camera and no clipboard. Check the protocol directly.
-  const realWebOrigin = proto === 'https:' || (proto === 'http:' && isLocalhost);
-
-  set('capSec', realWebOrigin ? 'yes' : 'NO — ' + proto, realWebOrigin ? 'ok' : 'no');
+  const isLocal = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  const realOrigin = proto === 'https:' || (proto === 'http:' && isLocal);
+  set('capSec', realOrigin ? 'yes' : 'NO — ' + proto, realOrigin ? 'ok' : 'no');
   diag('UA: ' + navigator.userAgent);
-  diag('protocol: ' + proto + '   host: ' + (location.hostname || '(none)'));
-  diag('origin: ' + location.origin);
-  diag('isSecureContext: ' + secure + '   real web origin: ' + realWebOrigin);
+  diag('origin: ' + location.origin + '  (protocol ' + proto + ')');
+  diag('screen: ' + innerWidth + 'x' + innerHeight + '  dpr ' + devicePixelRatio);
 
-  if (!realWebOrigin) {
-    let how = '';
-    if (proto === 'content:') {
-      how = 'This page was opened straight out of another app (WhatsApp, Files, Drive, Gmail...) so it is running from a content:// URI, not a website. ' +
-            'Android gives those no WebXR, no camera and no clipboard, which is why AR and the Copy button both fail.';
-    } else if (proto === 'file:') {
-      how = 'This page was opened as a local file (file://). WebXR is not available to local files.';
-    } else {
-      how = 'This page is not on an https:// address.';
-    }
-    diag('BLOCKED: ' + how, 'f');
-    diag('FIX: host the file at a real https address and open THAT url in Chrome. ' +
-         'Quickest route: put this file in a GitHub repo named index.html, then ' +
-         'Settings -> Pages -> deploy from main branch, and open the ' +
-         'https://<you>.github.io/<repo>/ link on the phone.', 'i');
-    diag('Nothing is wrong with ARCore or with this page - it just cannot run from where it was opened.', 'i');
-    el('startBtn').textContent = 'Must be opened from an https:// URL';
-    return;
+  if (!realOrigin) {
+    diag('BLOCKED: not a real https origin. content:// and file:// get no WebXR. Host it and open the https URL.', 'f');
+    el('startBtn').textContent = 'Needs an https:// URL'; return;
   }
   if (!('xr' in navigator)) {
     set('capXR', 'NO', 'no');
-    diag('BLOCKED: navigator.xr missing. Not Chrome on Android, or WebXR disabled.', 'f');
-    el('startBtn').textContent = 'WebXR not available';
-    return;
+    diag('BLOCKED: navigator.xr missing.', 'f');
+    el('startBtn').textContent = 'WebXR unavailable'; return;
   }
   set('capXR', 'yes', 'ok');
-
-  try {
-    arSupported = await navigator.xr.isSessionSupported('immersive-ar');
-    diag('isSessionSupported("immersive-ar") = ' + arSupported);
-  } catch (e) {
-    diag('isSessionSupported threw: ' + e.name + ': ' + e.message, 'f');
-  }
-
+  try { arSupported = await navigator.xr.isSessionSupported('immersive-ar'); }
+  catch (e) { diag('isSessionSupported threw: ' + e.message, 'f'); }
+  diag('immersive-ar supported: ' + arSupported);
   if (!arSupported) {
     set('capAR', 'NO', 'no');
-    diag('BLOCKED: immersive-ar unsupported. Most likely Google Play Services for AR is missing/outdated, or the device is not ARCore-certified.', 'f');
-    el('startBtn').textContent = 'immersive-ar not supported';
-    return;
+    diag('BLOCKED: check Google Play Services for AR in the Play Store.', 'f');
+    el('startBtn').textContent = 'immersive-ar unsupported'; return;
   }
   set('capAR', 'yes', 'ok');
   el('startBtn').disabled = false;
-  diag('Ready. Individual features are only knowable once a session starts.', 'i');
 }
 checkCaps();
 
-// =====================================================================
-// Three.js
-// =====================================================================
-let renderer, scene, camera, reticle, session, refSpace, viewerSpace, hitTestSource;
-let reticleVisible = false, hasOverlay = false;
+// ============================ three ============================
+let renderer, scene, camera, reticle, session, refSpace, viewerSpace;
+let hitTestSource = null, transientSource = null;
+let reticleVisible = false, hasOverlay = false, depthAvailable = false, camAccess = false;
 let frameCount = 0, watchdog = null;
+let camW = 0, camH = 0;
 
 function initThree() {
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.01, 40);
-  const canvas = document.createElement('canvas');
-  canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:1;';
-  document.body.appendChild(canvas);
-  renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+  const cv = document.createElement('canvas');
+  cv.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:1;';
+  document.body.appendChild(cv);
+  renderer = new THREE.WebGLRenderer({ canvas: cv, alpha: true, antialias: true });
   renderer.setPixelRatio(devicePixelRatio);
   renderer.setSize(innerWidth, innerHeight);
   renderer.xr.enabled = true;
-  // Three defaults to 'local-floor', but immersive-ar does NOT grant that space
-  // unless it's explicitly requested as a feature. Left at the default, three's
-  // internal requestReferenceSpace('local-floor') rejects inside setSession(),
-  // the XR animation loop never starts, and the screen sits on "Initialising..."
-  // forever with no camera. 'local' IS granted by default for immersive-ar.
+  // 'local-floor' (three's default) is NOT granted by default in immersive-ar
   renderer.xr.setReferenceSpaceType('local');
   scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.2));
 
-  const ring = new THREE.RingGeometry(0.045, 0.058, 40).rotateX(-Math.PI / 2);
-  reticle = new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color: 0x5ee6a0 }));
-  reticle.matrixAutoUpdate = false;
-  reticle.visible = false;
+  const ring = new THREE.RingGeometry(0.04, 0.052, 40).rotateX(-Math.PI / 2);
+  reticle = new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color: 0x5ee6a0, transparent: true, opacity: .55 }));
+  reticle.matrixAutoUpdate = false; reticle.visible = false;
   scene.add(reticle);
-  reticle.add(new THREE.Mesh(
-    new THREE.SphereGeometry(0.006, 12, 12),
-    new THREE.MeshBasicMaterial({ color: 0xffffff })
-  ));
 }
 
-// ---- 3D HUD, used only when dom-overlay isn't granted ----
-let hudSprite = null, hudCanvas = null, hudCtx = null, hudTex = null, hudLast = 0;
-
-function initHud() {
-  hudCanvas = document.createElement('canvas');
-  hudCanvas.width = 900; hudCanvas.height = 900;
-  hudCtx = hudCanvas.getContext('2d');
-  hudTex = new THREE.CanvasTexture(hudCanvas);
-  hudSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: hudTex, transparent: true }));
-  hudSprite.scale.set(0.55, 0.55, 1);
-  scene.add(hudSprite);
-}
-
-function drawHud(lines, status) {
-  if (!hudCtx) return;
-  const c = hudCtx, W = hudCanvas.width;
-  c.clearRect(0, 0, W, W);
-  c.fillStyle = 'rgba(8,10,13,0.82)';
-  c.fillRect(0, 0, W, W);
-  c.font = 'bold 30px monospace';
-  c.fillStyle = '#5ee6a0';
-  c.fillText(status, 24, 48);
-  c.font = '26px monospace';
-  let y = 100;
-  c.fillStyle = '#7c8894';
-  c.fillText('tap screen = add point', 24, y); y += 40;
-  c.fillText('(no HTML overlay on this device)', 24, y); y += 46;
-  lines.forEach(l => {
-    if (y > W - 30) return;
-    if (l.t === 'head') { c.fillStyle = '#7c8894'; c.font = '22px monospace'; c.fillText(l.label.toUpperCase(), 24, y); y += 34; }
-    else if (l.t === 'note') { c.fillStyle = '#e6b85e'; c.font = '22px monospace'; wrap(c, l.label, 24, y, W - 48, 30); y += 30 * Math.ceil(l.label.length / 42) + 10; }
-    else {
-      c.font = '26px monospace';
-      c.fillStyle = '#e8edf1'; c.fillText(l.label, 24, y);
-      c.fillStyle = l.cls === 'bad' ? '#e65e5e' : l.cls === 'warnrow' ? '#e6b85e' : '#5ee6a0';
-      c.textAlign = 'right'; c.fillText(l.value, W - 24, y); c.textAlign = 'left';
-      y += 36;
-    }
-  });
-  hudTex.needsUpdate = true;
-}
-
-function wrap(c, text, x, y, maxW, lh) {
-  const words = text.split(' '); let line = '', yy = y;
-  for (const w of words) {
-    if (c.measureText(line + w).width > maxW) { c.fillText(line, x, yy); line = w + ' '; yy += lh; }
-    else line += w + ' ';
-  }
-  c.fillText(line, x, yy);
-}
-
-// =====================================================================
-// Measurement state
-// =====================================================================
-let mode = 'rect';
-const points = [];
+// ============================ measurement state ============================
+let mode = 'rect';                       // rect | chain | height | box
+const points = [];                        // {v:Vector3, src:'plane'|'depth'}
 const markers = [];
-let lineObj = null, confirmed = false;
-const MODE_MAX = { rect: 4, chain: 99, height: 2 };
+let lineObj = null;
+const boxes = [];                         // {w,h,dist,bucket,label}
+const MODE_MAX = { rect: 4, chain: 99, height: 2, box: 0 };
 
-function addMarker(v) {
-  const m = new THREE.Mesh(
-    new THREE.SphereGeometry(0.012, 16, 16),
-    new THREE.MeshBasicMaterial({ color: 0x5ee6a0 })
-  );
+function addPointAt(v, src) {
+  if (points.length >= MODE_MAX[mode]) { setHint(`Mode takes ${MODE_MAX[mode]} points — Clear to restart.`); return; }
+  points.push({ v, src });
+  const col = src === 'depth' ? 0xa78bfa : 0x5ee6a0;   // violet = from depth, green = from plane
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.011, 16, 16), new THREE.MeshBasicMaterial({ color: col }));
   m.position.copy(v); scene.add(m); markers.push(m);
+  redrawLines();
+  setHint('');
 }
 
 function redrawLines() {
   if (lineObj) { scene.remove(lineObj); lineObj.geometry.dispose(); lineObj = null; }
   if (points.length < 2) return;
-  const seq = points.slice();
-  if (mode === 'rect' && points.length === 4) seq.push(points[0]);
-  lineObj = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints(seq),
-    new THREE.LineBasicMaterial({ color: 0x3d8bff })
-  );
+  const seq = points.map(p => p.v);
+  if (mode === 'rect' && points.length === 4) seq.push(points[0].v);
+  lineObj = new THREE.Line(new THREE.BufferGeometry().setFromPoints(seq),
+    new THREE.LineBasicMaterial({ color: 0x3d8bff }));
   scene.add(lineObj);
 }
 
-function addPoint() {
-  // HUD-only mode: once a rect is complete, next tap restarts
-  if (!hasOverlay && mode === 'rect' && points.length >= 4) { clearAll(); return; }
-  if (!reticleVisible) { setHint('No surface found — aim at a textured surface, move phone slightly.'); return; }
-  if (points.length >= MODE_MAX[mode]) { setHint(`This mode takes ${MODE_MAX[mode]} points. Confirm or Clear.`); return; }
-  const v = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
-  points.push(v); addMarker(v); redrawLines();
-  confirmed = false; setHint('');
-}
-
 function undo() {
+  if (mode === 'box') { boxes.pop(); return; }
   if (!points.length) return;
   points.pop();
   const m = markers.pop(); if (m) { scene.remove(m); m.geometry.dispose(); }
-  redrawLines(); confirmed = false;
+  redrawLines();
 }
 
 function clearAll() {
-  points.length = 0;
+  points.length = 0; boxes.length = 0;
   markers.forEach(m => { scene.remove(m); m.geometry.dispose(); });
   markers.length = 0;
-  redrawLines(); confirmed = false;
-  if (hasOverlay) el('results').innerHTML = '<div class="head">no points yet</div>';
-  setHint('');
+  redrawLines(); setHint('');
 }
+function setHint(t) { el('hint').textContent = t; }
 
-function setHint(t) { if (hasOverlay) el('hint').textContent = t; }
-
-// =====================================================================
-// Measurement math + sanity checks
-// =====================================================================
+// ============================ maths ============================
 const dist = (a, b) => a.distanceTo(b);
 const cm = m => (m * 100).toFixed(1) + 'cm';
+const bucketFor = m => m <= 0.30 ? 'XS' : m <= 0.60 ? 'S' : m <= 1.20 ? 'M' : m <= 2.00 ? 'L' : 'XL';
 
 function planeDeviation(a, b, c, p) {
-  const n = new THREE.Vector3().subVectors(b, a)
-    .cross(new THREE.Vector3().subVectors(c, a));
+  const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
   if (n.lengthSq() < 1e-12) return null;
   n.normalize();
   return Math.abs(new THREE.Vector3().subVectors(p, a).dot(n));
 }
 
-function buildReport() {
-  const R = [];
-  const row = (label, value, cls) => R.push({ t: 'row', label, value, cls });
-  const head = label => R.push({ t: 'head', label });
-  const note = (label, cls) => R.push({ t: 'note', label, cls });
-
-  if (!points.length) { head('no points yet'); return R; }
-
-  if (mode === 'height') {
-    head(`height — ${points.length}/2 pts`);
-    if (points.length === 2) {
-      const [p, q] = points;
-      const vert = Math.abs(q.y - p.y);
-      const horiz = Math.hypot(q.x - p.x, q.z - p.z);
-      row('vertical (height)', cm(vert));
-      row('straight-line 3D', cm(dist(p, q)));
-      row('horizontal offset', cm(horiz), horiz > 0.05 ? 'warnrow' : '');
-      if (horiz > 0.05) note(`Points aren't vertically stacked (${cm(horiz)} sideways). The height figure is the vertical component only — pick a floor point directly below the top point for a true height.`);
-    }
-  } else if (mode === 'chain') {
-    head(`chain — ${points.length} pts`);
-    let total = 0;
-    for (let i = 1; i < points.length; i++) {
-      const seg = dist(points[i - 1], points[i]); total += seg;
-      row('seg ' + i, cm(seg));
-    }
-    if (points.length > 2) row('total path', cm(total));
-  } else {
-    head(`rectangle — ${points.length}/4 pts`);
-    if (points.length >= 2) row('side A', cm(dist(points[0], points[1])));
-    if (points.length >= 3) row('side B', cm(dist(points[1], points[2])));
-    if (points.length === 4) {
-      const [p0, p1, p2, p3] = points;
-      const sA = dist(p0, p1), sB = dist(p1, p2), sC = dist(p2, p3), sD = dist(p3, p0);
-      row('side C', cm(sC)); row('side D', cm(sD));
-
-      head('sanity checks');
-      const opp = Math.max(
-        Math.abs(sA - sC) / Math.max(sA, sC) * 100,
-        Math.abs(sB - sD) / Math.max(sB, sD) * 100
-      );
-      row('opposite sides differ', opp.toFixed(1) + '%', opp > 8 ? 'bad' : opp > 4 ? 'warnrow' : '');
-
-      const diagM = dist(p0, p2), diagE = Math.hypot(sA, sB);
-      const diagErr = Math.abs(diagM - diagE) / diagE * 100;
-      row('diagonal measured', cm(diagM));
-      row('diagonal expected', cm(diagE));
-      row('Pythagoras error', diagErr.toFixed(1) + '%', diagErr > 8 ? 'bad' : diagErr > 4 ? 'warnrow' : '');
-
-      const diag2 = dist(p1, p3);
-      const dEq = Math.abs(diagM - diag2) / Math.max(diagM, diag2) * 100;
-      row('diagonals differ', dEq.toFixed(1) + '%', dEq > 8 ? 'bad' : dEq > 4 ? 'warnrow' : '');
-
-      const dev = planeDeviation(p0, p1, p2, p3);
-      if (dev !== null) row('4th corner off-plane', cm(dev), dev > 0.04 ? 'bad' : dev > 0.02 ? 'warnrow' : '');
-
-      head('area');
-      row('approx area', (sA * sB).toFixed(3) + ' m²');
-
-      const worst = Math.max(opp, diagErr, dEq);
-      if (worst > 8) note('These corners do not form a consistent rectangle. Most likely a tapped point landed on a surface behind the object, or tracking drifted. Clear and retry after moving the phone more.');
-      else if (worst > 4) note('Mild inconsistency — usable, but re-tapping more precisely would tighten it.');
-      else note('Geometry is self-consistent — trustworthy as far as this method goes.');
-    }
-  }
-  if (confirmed) head('confirmed');
-  return R;
-}
-
-function renderReportDOM(R) {
-  el('results').innerHTML = R.map(l => {
-    if (l.t === 'head') return `<div class="head">${l.label}</div>`;
-    if (l.t === 'note') return `<div style="color:var(--warn);margin-top:5px">${l.label}</div>`;
-    return `<div class="row ${l.cls || ''}"><span>${l.label}</span><b>${l.value}</b></div>`;
-  }).join('');
-}
-
-// =====================================================================
-// Depth
-// =====================================================================
-let depthAvailable = false;
-
-function medianDepthOverRect(depthInfo, nx, ny, nw, nh, samples = 12) {
+/** Median depth over a rect given in VIEW-normalized coords (0..1 across the
+ *  displayed view). Median, not mean: one reflective pixel or one hole shouldn't
+ *  move the answer. Returns null if too little of the region has valid data. */
+function medianDepth(depthInfo, nx, ny, nw, nh, samples = 10) {
   const vals = [];
   for (let i = 0; i < samples; i++) {
     for (let j = 0; j < samples; j++) {
-      const u = nx + (nw * (i + 0.5)) / samples;
-      const v = ny + (nh * (j + 0.5)) / samples;
+      const u = nx + nw * (i + 0.5) / samples;
+      const v = ny + nh * (j + 0.5) / samples;
       if (u < 0 || u > 1 || v < 0 || v > 1) continue;
       let m; try { m = depthInfo.getDepthInMeters(u, v); } catch (e) { continue; }
       if (typeof m === 'number' && isFinite(m) && m > 0) vals.push(m);
@@ -525,53 +341,193 @@ function medianDepthOverRect(depthInfo, nx, ny, nw, nh, samples = 12) {
   }
   if (vals.length / (samples * samples) < 0.15) return null;
   vals.sort((a, b) => a - b);
-  const mid = vals.length >> 1;
-  return vals.length % 2 ? vals[mid] : (vals[mid - 1] + vals[mid]) / 2;
+  const k = vals.length >> 1;
+  return vals.length % 2 ? vals[k] : (vals[k - 1] + vals[k]) / 2;
 }
 
-// =====================================================================
-// Object detection (experimental)
-// =====================================================================
-let detEnabled = false, cocoModel = null, camAccess = false;
+function fovOf(view) {
+  const p = view.projectionMatrix;
+  return { tanHalfX: 1 / p[0], tanHalfY: 1 / p[5] };
+}
+
+/** Camera-image normalized coords -> view/screen normalized coords.
+ *  FIX for the v2 bug: v2 mapped camera-frame coords straight onto the screen
+ *  (nx*innerWidth), which stretches one aspect ratio onto a different one and
+ *  displaces every box. The AR view shows the camera image "cover"-fitted, so
+ *  the same cover transform has to be applied here. */
+function camNormToView(nx, ny, nw, nh) {
+  if (!camW || !camH) return { nx, ny, nw, nh };
+  const scale = Math.max(innerWidth / camW, innerHeight / camH);
+  const dw = camW * scale, dh = camH * scale;
+  const offX = (innerWidth - dw) / 2, offY = (innerHeight - dh) / 2;
+  return {
+    nx: (nx * dw + offX) / innerWidth,
+    ny: (ny * dh + offY) / innerHeight,
+    nw: (nw * dw) / innerWidth,
+    nh: (nh * dh) / innerHeight
+  };
+}
+
+/** DEPTH UNPROJECTION — the non-planar path.
+ *  Given a ray (from a screen tap), read the depth map where that ray crosses the
+ *  view and turn it into a real 3D point. No plane needed, which is the whole
+ *  point: a hanging ball fixture has no plane for hit-test to land on.
+ *
+ *  Note getDepthInMeters returns distance from the CAMERA PLANE (z-depth), not
+ *  distance along the ray, so it's divided by cos(angle to forward) to convert. */
+function depthPointFromRay(frame, origin, dirRaw) {
+  const pose = frame.getViewerPose(refSpace); if (!pose) return null;
+  const view = pose.views[0]; if (!view) return null;
+  let depthInfo = null;
+  try { depthInfo = frame.getDepthInformation(view); } catch (e) { return null; }
+  if (!depthInfo) return null;
+
+  const dir = dirRaw.clone().normalize();
+  const proj = new THREE.Matrix4().fromArray(view.projectionMatrix);
+  const viewMat = new THREE.Matrix4().fromArray(view.transform.inverse.matrix);
+  const probe = origin.clone().add(dir.clone().multiplyScalar(1));
+  const clip = probe.clone().applyMatrix4(viewMat).applyMatrix4(proj); // includes perspective divide
+  const u = (clip.x + 1) / 2, v = (1 - clip.y) / 2;
+  if (u < 0 || u > 1 || v < 0 || v > 1) return null;
+
+  const z = medianDepth(depthInfo, u - 0.025, v - 0.025, 0.05, 0.05, 6);
+  if (z == null) return null;
+
+  const o = view.transform.orientation;
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(o.x, o.y, o.z, o.w));
+  const cosA = dir.dot(fwd);
+  const along = cosA > 0.15 ? z / cosA : z;
+  return origin.clone().add(dir.multiplyScalar(along));
+}
+
+// ============================ report ============================
+function buildReport() {
+  const R = [];
+  const row = (l, v, c) => R.push({ t: 'row', label: l, value: v, cls: c });
+  const head = l => R.push({ t: 'head', label: l });
+  const note = l => R.push({ t: 'note', label: l });
+
+  if (mode === 'box') {
+    head(`box measurements — ${boxes.length}`);
+    if (!boxes.length) { note('Drag a rectangle around one object. Distance is read from its centre.'); return R; }
+    boxes.forEach((b, i) => {
+      head(`box ${i + 1}${b.label ? ' · ' + b.label : ''}`);
+      row('distance', b.dist.toFixed(2) + 'm');
+      row('width', cm(b.w)); row('height', cm(b.h));
+      row('size bucket', b.bucket);
+    });
+    note('Box sizing assumes the object roughly faces you. Viewed at a steep angle it will read small.');
+    return R;
+  }
+
+  if (!points.length) { head('no points yet'); return R; }
+  const nDepth = points.filter(p => p.src === 'depth').length;
+
+  if (mode === 'height') {
+    head(`height — ${points.length}/2 pts`);
+    if (points.length === 2) {
+      const [p, q] = [points[0].v, points[1].v];
+      const vert = Math.abs(q.y - p.y);
+      const horiz = Math.hypot(q.x - p.x, q.z - p.z);
+      row('vertical (height)', cm(vert));
+      row('straight-line 3D', cm(dist(p, q)));
+      row('horizontal offset', cm(horiz), horiz > 0.05 ? 'warnrow' : '');
+      if (horiz > 0.05) note(`Points aren't stacked (${cm(horiz)} sideways) — put the second point on the floor directly below the first.`);
+    }
+  } else if (mode === 'chain') {
+    head(`chain — ${points.length} pts`);
+    let total = 0;
+    for (let i = 1; i < points.length; i++) {
+      const s = dist(points[i - 1].v, points[i].v); total += s;
+      row('seg ' + i, cm(s));
+    }
+    if (points.length > 2) row('total', cm(total));
+  } else {
+    head(`rectangle — ${points.length}/4 pts`);
+    if (points.length >= 2) row('side A', cm(dist(points[0].v, points[1].v)));
+    if (points.length >= 3) row('side B', cm(dist(points[1].v, points[2].v)));
+    if (points.length === 4) {
+      const [p0, p1, p2, p3] = points.map(p => p.v);
+      const sA = dist(p0, p1), sB = dist(p1, p2), sC = dist(p2, p3), sD = dist(p3, p0);
+      row('side C', cm(sC)); row('side D', cm(sD));
+
+      head('sanity checks');
+      const opp = Math.max(Math.abs(sA - sC) / Math.max(sA, sC) * 100,
+                           Math.abs(sB - sD) / Math.max(sB, sD) * 100);
+      row('opposite sides differ', opp.toFixed(1) + '%', opp > 8 ? 'bad' : opp > 4 ? 'warnrow' : '');
+
+      const dM = dist(p0, p2), dE = Math.hypot(sA, sB);
+      const dErr = Math.abs(dM - dE) / dE * 100;
+      row('diagonal measured', cm(dM));
+      row('diagonal expected', cm(dE));
+      row('Pythagoras error', dErr.toFixed(1) + '%', dErr > 8 ? 'bad' : dErr > 4 ? 'warnrow' : '');
+
+      const d2 = dist(p1, p3);
+      const dq = Math.abs(dM - d2) / Math.max(dM, d2) * 100;
+      row('diagonals differ', dq.toFixed(1) + '%', dq > 8 ? 'bad' : dq > 4 ? 'warnrow' : '');
+
+      const dev = planeDeviation(p0, p1, p2, p3);
+      if (dev !== null) row('4th corner off-plane', cm(dev), dev > 0.04 ? 'bad' : dev > 0.02 ? 'warnrow' : '');
+
+      head('area'); row('approx area', (sA * sB).toFixed(3) + ' m²');
+
+      const worst = Math.max(opp, dErr, dq);
+      if (worst > 8) note('Not a consistent rectangle. Likely a point landed on a surface behind the object, or tracking drifted. Clear and retry.');
+      else if (worst > 4) note('Mild inconsistency — usable, but re-tapping more precisely would tighten it.');
+      else note('Geometry is self-consistent.');
+    }
+  }
+  if (nDepth) note(`${nDepth} point(s) came from depth (violet) rather than a detected plane — slightly noisier.`);
+  return R;
+}
+
+function renderReport(R) {
+  el('results').innerHTML = R.map(l =>
+    l.t === 'head' ? `<div class="head">${l.label}</div>`
+    : l.t === 'note' ? `<div style="color:var(--warn);margin-top:5px">${l.label}</div>`
+    : `<div class="row ${l.cls || ''}"><span>${l.label}</span><b>${l.value}</b></div>`
+  ).join('');
+}
+
+// ============================ object detection ============================
+let detEnabled = false, cocoModel = null, detMulti = false;
 let detBusy = false, lastDet = 0, detections = [];
-let glBinding = null, readFbo = null, readCanvas = null, readCtx = null;
+let glBinding = null, readFbo = null, rawCanvas = null, inCanvas = null;
+let detStable = [], detStableAt = 0;
+const DET_SCORE_MIN = 0.35;
 
 el('detChk').addEventListener('change', async e => {
   detEnabled = e.target.checked;
-  document.querySelector('label[for="detChk"]').textContent =
-    detEnabled ? 'Object detection — ON' : 'Object detection — OFF (tap to enable)';
   el('detCanvas').style.display = detEnabled ? 'block' : 'none';
-  if (!detEnabled) { detections = []; el('detStat').textContent = 'available — tick to enable'; return; }
-  if (!camAccess) { el('detStat').textContent = 'no camera access'; return; }
+  if (!detEnabled) { detections = []; el('detStat').textContent = 'off'; return; }
+  if (!camAccess) { el('detStat').textContent = 'no camera access'; e.target.checked = false; detEnabled = false; return; }
   if (!cocoModel) {
-    el('detStat').textContent = 'loading model…';
-    diag('loading COCO-SSD model…', 'i');
-    try {
-      cocoModel = await cocoSsd.load();
-      el('detStat').textContent = 'ready';
-      diag('COCO-SSD loaded', 's');
-    } catch (err) {
-      el('detStat').textContent = 'model load failed';
-      diag('COCO-SSD load FAILED: ' + err.message + ' (needs internet on first load)', 'f');
-      detEnabled = false;
-      e.target.checked = false;
-    }
+    el('detStat').textContent = 'loading…'; diag('loading COCO-SSD (mobilenet_v2)…', 'i');
+    try { cocoModel = await cocoSsd.load({ base: 'mobilenet_v2' }); el('detStat').textContent = 'ready'; diag('model loaded', 's'); }
+    catch (err) { el('detStat').textContent = 'load failed'; diag('model load failed: ' + err.message, 'f'); detEnabled = false; e.target.checked = false; }
   }
 });
+function setDetCount(multi) {
+  detMulti = multi;
+  el('detSingle').classList.toggle('sel', !multi);
+  el('detMulti').classList.toggle('sel', multi);
+}
+el('detSingle').addEventListener('click', () => setDetCount(false));
+el('detMulti').addEventListener('click', () => setDetCount(true));
 
 function grabCameraFrame(view, gl) {
   if (!view.camera || !glBinding) return null;
   const tex = glBinding.getCameraImage(view.camera);
   if (!tex) return null;
   const w = view.camera.width, h = view.camera.height;
-  if (!readFbo) readFbo = gl.createFramebuffer();
-  if (!readCanvas) {
-    readCanvas = document.createElement('canvas');
-    readCtx = readCanvas.getContext('2d', { willReadFrequently: true });
+  if (camW !== w || camH !== h) {
+    camW = w; camH = h;
+    // Logged rather than assumed: this is how we find out whether the camera
+    // buffer orientation actually disagrees with the screen. Do not add a forced
+    // rotation without checking this first.
+    diag(`camera image ${w}x${h} (${w > h ? 'landscape' : 'portrait'}) vs screen ${innerWidth}x${innerHeight} (${innerWidth > innerHeight ? 'landscape' : 'portrait'})`, 'i');
   }
-  const tw = 320, th = Math.round((h / w) * 320);
-  readCanvas.width = tw; readCanvas.height = th;
-
+  if (!readFbo) readFbo = gl.createFramebuffer();
   const prev = gl.getParameter(gl.FRAMEBUFFER_BINDING);
   gl.bindFramebuffer(gl.FRAMEBUFFER, readFbo);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
@@ -582,50 +538,22 @@ function grabCameraFrame(view, gl) {
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
   gl.bindFramebuffer(gl.FRAMEBUFFER, prev);
 
-  const full = document.createElement('canvas');
-  full.width = w; full.height = h;
-  const fctx = full.getContext('2d');
-  const img = fctx.createImageData(w, h);
-  for (let y = 0; y < h; y++) {
-    const src = (h - 1 - y) * w * 4, dst = y * w * 4;
-    img.data.set(px.subarray(src, src + w * 4), dst);
+  if (!rawCanvas) rawCanvas = document.createElement('canvas');
+  rawCanvas.width = w; rawCanvas.height = h;
+  const c = rawCanvas.getContext('2d', { willReadFrequently: true });
+  const img = c.createImageData(w, h);
+  for (let y = 0; y < h; y++) {          // GL is bottom-up, canvas is top-down
+    const s = (h - 1 - y) * w * 4;
+    img.data.set(px.subarray(s, s + w * 4), y * w * 4);
   }
-  fctx.putImageData(img, 0, 0);
-  readCtx.drawImage(full, 0, 0, tw, th);
-  return readCanvas;
-}
+  c.putImageData(img, 0, 0);
 
-function fovFromProjection(view) {
-  const p = view.projectionMatrix;
-  return { tanHalfX: 1 / p[0], tanHalfY: 1 / p[5] };
-}
-
-const bucketFor = m => m <= 0.30 ? 'XS' : m <= 0.60 ? 'S' : m <= 1.20 ? 'M' : m <= 2.00 ? 'L' : 'XL';
-
-function drawDetections() {
-  const c = el('detCanvas');
-  if (c.width !== innerWidth * devicePixelRatio) {
-    c.width = innerWidth * devicePixelRatio;
-    c.height = innerHeight * devicePixelRatio;
-  }
-  const ctx = c.getContext('2d');
-  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
-  ctx.clearRect(0, 0, innerWidth, innerHeight);
-  ctx.font = 'bold 12px monospace';
-  detections.forEach(dt => {
-    const x = dt.nx * innerWidth, y = dt.ny * innerHeight;
-    const w = dt.nw * innerWidth, h = dt.nh * innerHeight;
-    ctx.strokeStyle = dt.dist != null ? '#5ee6a0' : '#e6b85e';
-    ctx.lineWidth = 2; ctx.strokeRect(x, y, w, h);
-    const label = dt.dist != null
-      ? `${dt.cls} · ${dt.bucket} · ${(dt.maxDim * 100).toFixed(0)}cm @ ${dt.dist.toFixed(2)}m`
-      : `${dt.cls} · no depth`;
-    const tw = ctx.measureText(label).width + 8;
-    ctx.fillStyle = 'rgba(6,19,13,.85)';
-    ctx.fillRect(x, Math.max(0, y - 17), tw, 17);
-    ctx.fillStyle = dt.dist != null ? '#5ee6a0' : '#e6b85e';
-    ctx.fillText(label, x + 4, Math.max(12, y - 5));
-  });
+  // downscale to 512 long edge for inference (v2 used 320, which missed small objects)
+  const scale = 512 / Math.max(w, h);
+  if (!inCanvas) inCanvas = document.createElement('canvas');
+  inCanvas.width = Math.round(w * scale); inCanvas.height = Math.round(h * scale);
+  inCanvas.getContext('2d').drawImage(rawCanvas, 0, 0, inCanvas.width, inCanvas.height);
+  return inCanvas;
 }
 
 async function runDetection(view, gl, depthInfo) {
@@ -634,78 +562,127 @@ async function runDetection(view, gl, depthInfo) {
   if (now - lastDet < 500) return;
   lastDet = now; detBusy = true;
   try {
-    const fc = grabCameraFrame(view, gl);
-    if (!fc) { el('detStat').textContent = 'no camera frame'; detBusy = false; return; }
-    const preds = await cocoModel.detect(fc);
-    const { tanHalfX, tanHalfY } = fovFromProjection(view);
-    detections = preds.filter(p => p.score > 0.5).map(p => {
+    const input = grabCameraFrame(view, gl);
+    if (!input) { el('detStat').textContent = 'no frame'; detBusy = false; return; }
+    let preds = await cocoModel.detect(input);
+    preds = preds.filter(p => p.score > DET_SCORE_MIN).sort((a, b) => b.score - a.score);
+    if (!detMulti) preds = preds.slice(0, 1);      // single-object test mode
+
+    const { tanHalfX, tanHalfY } = fovOf(view);
+    const found = preds.map(p => {
       const [bx, by, bw, bh] = p.bbox;
-      const nx = bx / fc.width, ny = by / fc.height, nw = bw / fc.width, nh = bh / fc.height;
-      let d = null, maxDim = 0, bucket = '?';
+      const cn = { nx: bx / input.width, ny: by / input.height, nw: bw / input.width, nh: bh / input.height };
+      const vn = camNormToView(cn.nx, cn.ny, cn.nw, cn.nh);   // <- aspect fix
+      let d = null, maxDim = 0, bucket = '?', rw = 0, rh = 0;
       if (depthInfo) {
-        d = medianDepthOverRect(depthInfo, nx, ny, nw, nh);
+        // sample the CENTRE region, not the whole box: edges blend object depth
+        // with background depth and poison the median
+        d = medianDepth(depthInfo, vn.nx + vn.nw * 0.3, vn.ny + vn.nh * 0.3, vn.nw * 0.4, vn.nh * 0.4, 8);
         if (d != null) {
-          maxDim = Math.max(2 * d * tanHalfX * nw, 2 * d * tanHalfY * nh);
-          bucket = bucketFor(maxDim);
+          rw = 2 * d * tanHalfX * vn.nw;
+          rh = 2 * d * tanHalfY * vn.nh;
+          maxDim = Math.max(rw, rh); bucket = bucketFor(maxDim);
         }
       }
-      return { cls: p.class, nx, ny, nw, nh, dist: d, maxDim, bucket };
+      return { cls: p.class, score: p.score, ...vn, dist: d, rw, rh, maxDim, bucket };
     });
-    el('detStat').textContent = detections.length + ' obj';
-  } catch (e) { el('detStat').textContent = 'detect error'; }
+
+    if (found.length) { detections = found; detStable = found; detStableAt = now; }
+    else if (now - detStableAt < 1200) detections = detStable;   // anti-flicker
+    else detections = [];
+    el('detStat').textContent = `${found.length} found`;
+  } catch (e) { el('detStat').textContent = 'error'; diag('detect error: ' + e.message, 'f'); }
   detBusy = false;
 }
 
-// =====================================================================
-// Session start — cascade of configs, each logged
-// =====================================================================
+function drawDetections() {
+  const c = el('detCanvas');
+  if (c.width !== innerWidth * devicePixelRatio) {
+    c.width = innerWidth * devicePixelRatio; c.height = innerHeight * devicePixelRatio;
+  }
+  const ctx = c.getContext('2d');
+  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+  ctx.clearRect(0, 0, innerWidth, innerHeight);
+  ctx.font = 'bold 12px monospace';
+  detections.forEach(d => {
+    const x = d.nx * innerWidth, y = d.ny * innerHeight;
+    const w = d.nw * innerWidth, h = d.nh * innerHeight;
+    ctx.strokeStyle = d.dist != null ? '#5ee6a0' : '#e6b85e';
+    ctx.lineWidth = 2; ctx.strokeRect(x, y, w, h);
+    // show where depth is actually sampled from — the centre, not the edges
+    if (d.dist != null) {
+      ctx.strokeStyle = 'rgba(94,230,160,.45)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + w * .3, y + h * .3, w * .4, h * .4);
+    }
+    const t = d.dist != null
+      ? `${d.cls} ${(d.score * 100) | 0}% · ${d.bucket} · ${(d.rw * 100).toFixed(0)}x${(d.rh * 100).toFixed(0)}cm @ ${d.dist.toFixed(2)}m`
+      : `${d.cls} ${(d.score * 100) | 0}% · no depth`;
+    const tw = ctx.measureText(t).width + 8;
+    ctx.fillStyle = 'rgba(6,19,13,.85)'; ctx.fillRect(x, Math.max(0, y - 17), tw, 17);
+    ctx.fillStyle = d.dist != null ? '#5ee6a0' : '#e6b85e';
+    ctx.fillText(t, x + 4, Math.max(12, y - 5));
+  });
+}
+
+// ============================ box-drag mode ============================
+let dragging = false, dragA = null, dragB = null, pendingBox = null;
+const dragLayer = el('dragLayer'), dragRect = el('dragRect');
+
+function ptFrom(e) { return { x: e.clientX, y: e.clientY }; }
+dragLayer.addEventListener('pointerdown', e => {
+  if (mode !== 'box') return;
+  dragging = true; dragA = ptFrom(e); dragB = dragA;
+  dragRect.style.display = 'block'; updateDragRect();
+  dragLayer.setPointerCapture(e.pointerId);
+});
+dragLayer.addEventListener('pointermove', e => {
+  if (!dragging) return; dragB = ptFrom(e); updateDragRect();
+});
+dragLayer.addEventListener('pointerup', e => {
+  if (!dragging) return;
+  dragging = false; dragRect.style.display = 'none';
+  const x = Math.min(dragA.x, dragB.x), y = Math.min(dragA.y, dragB.y);
+  const w = Math.abs(dragB.x - dragA.x), h = Math.abs(dragB.y - dragA.y);
+  if (w < 25 || h < 25) { setHint('Box too small — drag a bigger rectangle.'); return; }
+  // hand to the render loop; depth must be read against a live XR frame
+  pendingBox = { nx: x / innerWidth, ny: y / innerHeight, nw: w / innerWidth, nh: h / innerHeight };
+  setHint('Measuring…');
+});
+function updateDragRect() {
+  const x = Math.min(dragA.x, dragB.x), y = Math.min(dragA.y, dragB.y);
+  dragRect.style.left = x + 'px'; dragRect.style.top = y + 'px';
+  dragRect.style.width = Math.abs(dragB.x - dragA.x) + 'px';
+  dragRect.style.height = Math.abs(dragB.y - dragA.y) + 'px';
+}
+
+function processPendingBox(frame, view, depthInfo) {
+  const b = pendingBox; pendingBox = null;
+  if (!depthAvailable || !depthInfo) {
+    setHint('Box mode needs depth-sensing, which this session did not grant.');
+    return;
+  }
+  // CENTRE 40% only — the object's silhouette blends into background depth
+  const d = medianDepth(depthInfo, b.nx + b.nw * .3, b.ny + b.nh * .3, b.nw * .4, b.nh * .4, 10);
+  if (d == null) { setHint('No usable depth in that area — try closer, or a less glossy surface.'); return; }
+  const { tanHalfX, tanHalfY } = fovOf(view);
+  const w = 2 * d * tanHalfX * b.nw, h = 2 * d * tanHalfY * b.nh;
+  boxes.push({ w, h, dist: d, bucket: bucketFor(Math.max(w, h)) });
+  setHint('');
+}
+
+// ============================ session ============================
 el('startBtn').addEventListener('click', startAR);
 
-function configs(overlayRoot) {
-  const depthCfg = {
-    usagePreference: ['cpu-optimized'],
-    dataFormatPreference: ['luminance-alpha', 'float32']
-  };
+function configs(root) {
+  const depthCfg = { usagePreference: ['cpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32'] };
   return [
-    {
-      name: 'A: hit-test + depth + overlay + camera',
-      init: {
-        requiredFeatures: ['hit-test'],
-        optionalFeatures: ['local-floor', 'depth-sensing', 'dom-overlay', 'camera-access'],
-        domOverlay: { root: overlayRoot },
-        depthSensing: depthCfg
-      }
-    },
-    {
-      name: 'B: hit-test + depth + overlay',
-      init: {
-        requiredFeatures: ['hit-test'],
-        optionalFeatures: ['local-floor', 'depth-sensing', 'dom-overlay'],
-        domOverlay: { root: overlayRoot },
-        depthSensing: depthCfg
-      }
-    },
-    {
-      // keeps camera-access (so object detection can still work) even when
-      // depth-sensing is what got rejected -- previously camera-access lived
-      // only in config A and was lost the moment depth failed.
-      name: 'B2: hit-test + overlay + camera (no depth)',
-      init: {
-        requiredFeatures: ['hit-test'],
-        optionalFeatures: ['local-floor', 'dom-overlay', 'camera-access'],
-        domOverlay: { root: overlayRoot }
-      }
-    },
-    {
-      name: 'C: hit-test + overlay',
-      init: {
-        requiredFeatures: ['hit-test'],
-        optionalFeatures: ['local-floor', 'dom-overlay'],
-        domOverlay: { root: overlayRoot }
-      }
-    },
-    { name: 'D: hit-test only', init: { requiredFeatures: ['hit-test'] } },
-    { name: 'E: bare immersive-ar (no features)', init: {} }
+    { name: 'A: hit-test+depth+overlay+camera', init: { requiredFeatures: ['hit-test'], optionalFeatures: ['local-floor', 'depth-sensing', 'dom-overlay', 'camera-access'], domOverlay: { root }, depthSensing: depthCfg } },
+    { name: 'B: hit-test+depth+overlay',        init: { requiredFeatures: ['hit-test'], optionalFeatures: ['local-floor', 'depth-sensing', 'dom-overlay'], domOverlay: { root }, depthSensing: depthCfg } },
+    { name: 'B2: hit-test+overlay+camera',      init: { requiredFeatures: ['hit-test'], optionalFeatures: ['local-floor', 'dom-overlay', 'camera-access'], domOverlay: { root } } },
+    { name: 'C: hit-test+overlay',              init: { requiredFeatures: ['hit-test'], optionalFeatures: ['local-floor', 'dom-overlay'], domOverlay: { root } } },
+    { name: 'D: hit-test only',                 init: { requiredFeatures: ['hit-test'] } },
+    { name: 'E: bare immersive-ar',             init: {} }
   ];
 }
 
@@ -714,83 +691,51 @@ async function startAR() {
   const overlay = el('overlay');
   overlay.addEventListener('beforexrselect', e => e.preventDefault());
 
-  diag('--- starting config cascade ---', 'i');
+  diag('--- config cascade ---', 'i');
   let chosen = null;
-
   for (const cfg of configs(overlay)) {
-    try {
-      session = await navigator.xr.requestSession('immersive-ar', cfg.init);
-      chosen = cfg;
-      diag('OK  ' + cfg.name, 's');
-      break;
-    } catch (err) {
-      diag('FAIL ' + cfg.name + '  ->  ' + err.name + ': ' + err.message, 'f');
-    }
+    try { session = await navigator.xr.requestSession('immersive-ar', cfg.init); chosen = cfg; diag('OK  ' + cfg.name, 's'); break; }
+    catch (err) { diag('FAIL ' + cfg.name + ' -> ' + err.name + ': ' + err.message, 'f'); }
   }
-
-  if (!session) {
-    diag('All configs failed, including bare immersive-ar.', 'f');
-    if (location.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
-      diag('CAUSE: this page is on "' + location.protocol + '" rather than https:// — that alone blocks WebXR entirely. Host it properly and retry before suspecting anything else.', 'f');
-    } else {
-      diag('Origin looks fine (https), so the next thing to check is Google Play Services for AR: Play Store -> search "Google Play Services for AR" -> Update/Install, then retry.', 'i');
-    }
-    return;
-  }
+  if (!session) { diag('All configs failed. Check Google Play Services for AR.', 'f'); return; }
 
   const granted = session.enabledFeatures || [];
-  diag('enabledFeatures: ' + (granted.length ? granted.join(', ') : '(not reported by this browser)'));
+  diag('enabledFeatures: ' + (granted.length ? granted.join(', ') : '(unreported)'));
   set('capFeat', granted.length ? granted.join(', ') : 'unreported', 'ok');
+  const opt = chosen.init.optionalFeatures || [];
+  hasOverlay     = granted.length ? granted.includes('dom-overlay')    : opt.includes('dom-overlay');
+  depthAvailable = granted.length ? granted.includes('depth-sensing')  : opt.includes('depth-sensing');
+  camAccess      = granted.length ? granted.includes('camera-access')  : opt.includes('camera-access');
 
-  hasOverlay = granted.includes('dom-overlay') || chosen.name.includes('overlay');
-  depthAvailable = granted.includes('depth-sensing');
-  camAccess = granted.includes('camera-access');
+  try { await renderer.xr.setSession(session); diag('setSession OK', 's'); }
+  catch (e) { diag('setSession FAILED: ' + e.name + ': ' + e.message, 'f'); try { session.end(); } catch (_) {} session = null; return; }
 
-  // If enabledFeatures isn't reported, infer from which config succeeded
-  if (!granted.length) {
-    hasOverlay = chosen.init.optionalFeatures?.includes('dom-overlay') ?? false;
-    depthAvailable = chosen.init.optionalFeatures?.includes('depth-sensing') ?? false;
-    camAccess = chosen.init.optionalFeatures?.includes('camera-access') ?? false;
-    diag('Inferring features from the winning config (browser did not report enabledFeatures).', 'i');
-  }
-
-  // NOTE: do NOT hide the landing page yet. If setSession() or the reference
-  // space request fails, we need the diagnostics panel still on screen -- the
-  // previous version hid it first and left a frozen overlay with no explanation.
-  try {
-    await renderer.xr.setSession(session);
-    diag('renderer.xr.setSession OK', 's');
-  } catch (e) {
-    diag('renderer.xr.setSession FAILED: ' + e.name + ': ' + e.message, 'f');
-    diag('This is usually the reference-space type: three defaults to "local-floor", which immersive-ar does not grant unless requested. This build pins it to "local".', 'i');
-    try { session.end(); } catch (_) {}
-    session = null;
-    return;
-  }
-
-  // reference space: prefer whatever three obtained, else degrade explicitly
   refSpace = renderer.xr.getReferenceSpace();
   if (!refSpace) {
     for (const t of ['local', 'local-floor', 'viewer']) {
-      try { refSpace = await session.requestReferenceSpace(t); diag('refSpace: ' + t, 's'); break; }
-      catch (e) { diag('refSpace ' + t + ' failed: ' + e.name, 'f'); }
+      try { refSpace = await session.requestReferenceSpace(t); diag('refSpace ' + t, 's'); break; } catch (e) {}
     }
-  } else {
-    diag('refSpace from three: ok', 's');
   }
-  if (!refSpace) {
-    diag('No usable reference space at all — cannot continue.', 'f');
-    try { session.end(); } catch (_) {}
-    session = null;
-    return;
-  }
+  if (!refSpace) { diag('no reference space', 'f'); try { session.end(); } catch (_) {} return; }
 
+  // centre-aim hit-test (fallback + reticle)
   try {
     viewerSpace = await session.requestReferenceSpace('viewer');
     hitTestSource = await session.requestHitTestSource({ space: viewerSpace });
-    diag('hit-test source ready', 's');
+    diag('centre hit-test ready', 's');
+  } catch (e) { diag('centre hit-test failed: ' + e.message, 'f'); }
+
+  // TAP-ANYWHERE: casts through the touch point instead of the view centre
+  try {
+    transientSource = await session.requestHitTestSourceForTransientInput({
+      profile: 'generic-touchscreen', offsetRay: new XRRay()
+    });
+    diag('transient (tap-anywhere) hit-test ready', 's');
+    set('capTrans', 'yes', 'ok');
   } catch (e) {
-    diag('hit-test source FAILED: ' + e.name + ': ' + e.message + ' — corner tapping will not work.', 'f');
+    transientSource = null;
+    diag('transient hit-test unavailable: ' + e.name + ': ' + e.message + ' — falling back to centre-aim.', 'f');
+    set('capTrans', 'no — aim the reticle', 'no');
   }
 
   if (camAccess) {
@@ -798,46 +743,30 @@ async function startAR() {
     catch (e) { camAccess = false; diag('XRWebGLBinding failed: ' + e.message, 'f'); }
   }
 
-  // Only now commit to the AR UI.
   el('landing').style.display = 'none';
-  if (hasOverlay) overlay.classList.add('live');
-  else { initHud(); diag('No dom-overlay: using an in-AR 3D text panel. Tap screen to add points.', 'i'); }
-
-  if (hasOverlay) {
-    el('depthTxt').textContent = depthAvailable
-      ? 'depth: available' : 'depth: unavailable (corner tapping still fine)';
-    // Make the detection state explicit rather than letting the user tick a box
-    // that can never do anything.
-    if (!camAccess) {
-      el('detChk').disabled = true;
-      el('detChk').checked = false;
-      el('detStat').textContent = 'unavailable: camera-access not granted';
-      diag('camera-access NOT granted -> object detection is disabled. Corner measuring is unaffected.', 'i');
-    } else {
-      el('detStat').textContent = 'available — tick to enable';
-      diag('camera-access granted -> object detection can be enabled.', 's');
-    }
-    if (!depthAvailable) {
-      diag('depth-sensing NOT granted -> detected objects will show boxes but no distance/size. Corner measuring still works, since it uses hit-test rather than depth.', 'i');
-    }
-  }
+  overlay.classList.add('live');
+  el('detStat').textContent = camAccess ? 'off' : 'no camera access';
+  el('detChk').disabled = !camAccess;
+  updateSubText();
+  applyModeUI();
 
   session.addEventListener('end', onEnd);
-  session.addEventListener('select', addPoint);
+  session.addEventListener('select', onSelect);
 
-  // Watchdog: if no XR frame arrives, bail back to the diagnostics screen rather
-  // than sitting on "Initialising..." indefinitely with no explanation.
   frameCount = 0;
   watchdog = setTimeout(() => {
-    if (frameCount === 0) {
-      diag('WATCHDOG: no XR frame arrived within 5s. The session opened but never produced frames — usually a reference-space or GL-layer problem.', 'f');
-      el('landing').style.display = 'flex';
-      el('overlay').classList.remove('live');
+    if (!frameCount) {
+      diag('WATCHDOG: no XR frame in 5s.', 'f');
+      el('landing').style.display = 'flex'; overlay.classList.remove('live');
       try { session && session.end(); } catch (_) {}
     }
   }, 5000);
-
   renderer.setAnimationLoop(onFrame);
+}
+
+function updateSubText() {
+  el('subTxt').textContent =
+    `depth ${depthAvailable ? 'on' : 'off'} · tap-anywhere ${transientSource ? 'on' : 'off (aim centre)'} · cam ${camAccess ? 'on' : 'off'}`;
 }
 
 function onEnd() {
@@ -845,101 +774,136 @@ function onEnd() {
   if (watchdog) { clearTimeout(watchdog); watchdog = null; }
   el('overlay').classList.remove('live');
   el('landing').style.display = 'flex';
-  if (hudSprite) { scene.remove(hudSprite); hudSprite = null; hudCtx = null; }
-  hitTestSource = null; session = null; glBinding = null; readFbo = null;
-  clearAll();
-  diag('--- session ended ---', 'i');
+  hitTestSource = null; transientSource = null; session = null; glBinding = null; readFbo = null;
+  clearAll(); diag('--- session ended ---', 'i');
 }
 
-el('exitBtn').addEventListener('click', () => session && session.end());
+function exitAR() {
+  diag('exit requested', 'i');
+  try { if (session) session.end(); } catch (e) { diag('end() threw: ' + e.message, 'f'); }
+  setTimeout(() => {
+    if (el('landing').style.display === 'none') {
+      try { renderer.setAnimationLoop(null); } catch (_) {}
+      el('overlay').classList.remove('live'); el('landing').style.display = 'flex'; session = null;
+    }
+  }, 400);
+}
+['click', 'pointerup'].forEach(ev => {
+  el('exitBtn').addEventListener(ev, e => { e.stopPropagation(); exitAR(); });
+  el('endBtn').addEventListener(ev, e => { e.stopPropagation(); exitAR(); });
+});
 
+/** Tap handler. Order of preference:
+ *   1. transient hit-test at the touch point  (plane, most accurate)
+ *   2. depth unprojection along the touch ray (works with no plane at all)
+ *   3. centre reticle                          (last resort, needs aiming) */
+function onSelect(ev) {
+  if (mode === 'box') return;              // box mode handles its own gestures
+  const frame = ev.frame;
+  if (!frame) return;
+
+  if (transientSource) {
+    const trs = frame.getHitTestResultsForTransientInput(transientSource);
+    for (const tr of trs) {
+      if (tr.inputSource === ev.inputSource && tr.results.length) {
+        const p = tr.results[0].getPose(refSpace);
+        if (p) {
+          const v = new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(p.transform.matrix));
+          addPointAt(v, 'plane');
+          return;
+        }
+      }
+    }
+  }
+
+  // no plane under the finger -> try depth along the same ray
+  if (depthAvailable && ev.inputSource.targetRaySpace) {
+    const rp = frame.getPose(ev.inputSource.targetRaySpace, refSpace);
+    if (rp) {
+      const m = new THREE.Matrix4().fromArray(rp.transform.matrix);
+      const origin = new THREE.Vector3().setFromMatrixPosition(m);
+      const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(m));
+      const v = depthPointFromRay(frame, origin, dir);
+      if (v) { addPointAt(v, 'depth'); return; }
+    }
+  }
+
+  if (reticleVisible) {
+    addPointAt(new THREE.Vector3().setFromMatrixPosition(reticle.matrix), 'plane');
+    return;
+  }
+  setHint('Nothing found there — no plane and no depth. Move closer or try Box mode.');
+}
+
+// ============================ frame loop ============================
 function onFrame(t, frame) {
   if (!frame) return;
   frameCount++;
   if (frameCount === 1) {
     if (watchdog) { clearTimeout(watchdog); watchdog = null; }
-    diag('first XR frame received — render loop is running', 's');
+    diag('first XR frame — loop running', 's');
+    updateSubText();
   }
+
   const pose = refSpace ? frame.getViewerPose(refSpace) : null;
-  let status = 'Tracking';
-
   if (!pose) {
-    status = 'Tracking lost — move slowly';
-    if (hasOverlay) { el('trackDot').className = 'dot warn'; el('trackTxt').textContent = status; }
-  } else if (hasOverlay) {
-    el('trackDot').className = 'dot on';
-    el('trackTxt').textContent = status + '  ·  f' + frameCount;
+    el('trackDot').className = 'dot warn';
+    el('trackTxt').textContent = 'Tracking lost — move slowly';
+    renderer.render(scene, camera);
+    return;
+  }
+  el('trackDot').className = 'dot on';
+  el('trackTxt').textContent = 'Tracking · f' + frameCount;
+
+  // reticle (only meaningful as the aim fallback)
+  const hits = hitTestSource ? frame.getHitTestResults(hitTestSource) : [];
+  if (hits.length) {
+    const hp = hits[0].getPose(refSpace);
+    reticle.visible = !transientSource || mode !== 'box';
+    reticle.matrix.fromArray(hp.transform.matrix);
+    reticleVisible = true;
+  } else { reticle.visible = false; reticleVisible = false; }
+
+  const view = pose.views[0];
+  let depthInfo = null;
+  if (depthAvailable && view) {
+    try { depthInfo = frame.getDepthInformation(view); } catch (e) { depthInfo = null; }
   }
 
-  if (pose) {
-    const hits = hitTestSource ? frame.getHitTestResults(hitTestSource) : [];
-    if (hits.length) {
-      const hp = hits[0].getPose(refSpace);
-      reticle.visible = true;
-      reticle.matrix.fromArray(hp.transform.matrix);
-      reticleVisible = true;
-    } else { reticle.visible = false; reticleVisible = false; }
+  if (pendingBox && view) processPendingBox(frame, view, depthInfo);
 
-    const view = pose.views[0];
-    let depthInfo = null;
-    if (depthAvailable && view) {
-      try { depthInfo = frame.getDepthInformation(view); } catch (e) { depthInfo = null; }
-      if (depthInfo && hasOverlay) {
-        const centre = medianDepthOverRect(depthInfo, 0.45, 0.45, 0.10, 0.10, 6);
-        el('depthTxt').textContent = centre != null
-          ? `depth at centre: ${centre.toFixed(2)}m`
-          : 'depth at centre: no valid data';
-      }
-    }
-
-    if (detEnabled && camAccess && cocoModel) {
-      runDetection(view, renderer.getContext(), depthInfo);
-      drawDetections();
-    }
-
-    // keep the HUD panel floating in front of the viewer
-    if (hudSprite) {
-      const p = pose.transform.position, o = pose.transform.orientation;
-      const q = new THREE.Quaternion(o.x, o.y, o.z, o.w);
-      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q).multiplyScalar(0.75);
-      hudSprite.position.set(p.x + fwd.x, p.y + fwd.y, p.z + fwd.z);
-    }
+  if (detEnabled && camAccess && cocoModel && view) {
+    runDetection(view, renderer.getContext(), depthInfo);
+    drawDetections();
   }
 
-  const R = buildReport();
-  if (hasOverlay) renderReportDOM(R);
-  else if (performance.now() - hudLast > 250) { hudLast = performance.now(); drawHud(R, status); }
-
+  renderReport(buildReport());
   renderer.render(scene, camera);
 }
 
-// =====================================================================
-// UI wiring
-// =====================================================================
-el('addBtn').addEventListener('click', addPoint);
+// ============================ mode UI ============================
+function applyModeUI() {
+  ['mRect', 'mChain', 'mHeight', 'mBox'].forEach(id => {
+    el(id).classList.remove('sel'); el(id).classList.remove('boxsel');
+  });
+  const map = { rect: 'mRect', chain: 'mChain', height: 'mHeight', box: 'mBox' };
+  el(map[mode]).classList.add('sel');
+  if (mode === 'box') el('mBox').classList.add('boxsel');
+  dragLayer.classList.toggle('on', mode === 'box');
+  setHint(
+    mode === 'rect'   ? 'Tap the 4 corners of one flat face.' :
+    mode === 'chain'  ? 'Tap points along a path.' :
+    mode === 'height' ? 'Tap the top surface, then the floor directly below.' :
+                        'Drag a rectangle around one object. Depth is read from its centre.'
+  );
+}
+function selMode(m) { mode = m; clearAll(); applyModeUI(); }
+el('mRect').addEventListener('click', () => selMode('rect'));
+el('mChain').addEventListener('click', () => selMode('chain'));
+el('mHeight').addEventListener('click', () => selMode('height'));
+el('mBox').addEventListener('click', () => selMode('box'));
 el('undoBtn').addEventListener('click', undo);
 el('clearBtn').addEventListener('click', clearAll);
-el('confirmBtn').addEventListener('click', () => {
-  const need = MODE_MAX[mode];
-  if (mode !== 'chain' && points.length < need) { setHint(`Need ${need} points (${points.length} so far).`); return; }
-  if (mode === 'chain' && points.length < 2) { setHint('Need at least 2 points.'); return; }
-  confirmed = true;
-  setHint('Confirmed — Clear to start another.');
-  markers.forEach(m => m.material.color.set(0x3d8bff));
-});
-
-function selMode(m, btn) {
-  mode = m;
-  ['mRect', 'mChain', 'mHeight'].forEach(id => el(id).classList.remove('sel'));
-  btn.classList.add('sel');
-  clearAll();
-  setHint(m === 'rect' ? 'Tap the 4 corners of one flat face.'
-    : m === 'height' ? 'Point 1 on the top surface, point 2 on the floor directly below.'
-    : 'Add points along a path.');
-}
-el('mRect').addEventListener('click', e => selMode('rect', e.target));
-el('mChain').addEventListener('click', e => selMode('chain', e.target));
-el('mHeight').addEventListener('click', e => selMode('height', e.target));
 
 addEventListener('resize', () => {
   if (!renderer) return;
