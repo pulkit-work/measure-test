@@ -45,13 +45,21 @@
   #overlay{position:fixed;inset:0;display:none;flex-direction:column;
     justify-content:space-between;pointer-events:none;z-index:5;}
   #overlay.live{display:flex;}
-  #overlay .bar{pointer-events:auto;}
-  #detCanvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none;}
-  /* only active in Box mode; capturing pointers here also suppresses XR select,
-     which is what we want -- a drag must not also drop a corner point */
-  #dragLayer{position:absolute;inset:0;pointer-events:none;}
+  /* Bars must out-stack #dragLayer. It is absolutely positioned, and positioned
+     elements paint above statically-laid-out siblings, so without this it covers
+     the buttons and swallows every tap the moment Box mode turns on. */
+  #overlay .bar{pointer-events:auto;position:relative;z-index:3;}
+  #detCanvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none;z-index:1;}
+  /* touch-action:none is essential -- without it Chrome reinterprets the drag as
+     a scroll after a few px, fires pointercancel, and you get a tiny rectangle. */
+  #dragLayer{position:absolute;inset:0;pointer-events:none;z-index:2;touch-action:none;}
   #dragLayer.on{pointer-events:auto;}
   #dragRect{position:absolute;border:2px solid var(--violet);background:rgba(167,139,250,.13);
+    display:none;pointer-events:none;}
+  #tapDot{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;
+    border:2px solid var(--violet);background:rgba(167,139,250,.3);display:none;pointer-events:none;}
+  #dragSize{position:absolute;transform:translate(-50%,-50%);font-size:11px;font-weight:700;
+    color:var(--violet);background:rgba(8,10,13,.8);padding:2px 6px;border-radius:6px;
     display:none;pointer-events:none;}
 
   #topbar{padding:calc(8px + env(safe-area-inset-top)) 10px 8px;
@@ -61,8 +69,6 @@
   .dot.on{background:var(--accent);box-shadow:0 0 8px var(--accent);}
   .dot.warn{background:var(--warn);box-shadow:0 0 8px var(--warn);}
   #trackTxt{font-size:12px;font-weight:600;}
-  #exitBtn{margin-left:auto;width:44px;height:44px;padding:0;border-radius:50%;
-    background:rgba(58,29,29,.9);border-color:var(--danger);color:#ffb4b4;font-size:18px;}
   #subTxt{font-size:10px;color:var(--dim);margin-top:4px;}
 
   #botbar{padding:8px 10px calc(10px + env(safe-area-inset-bottom));
@@ -138,13 +144,16 @@
 
 <div id="overlay">
   <canvas id="detCanvas"></canvas>
-  <div id="dragLayer"><div id="dragRect"></div></div>
+  <div id="dragLayer">
+    <div id="dragRect"></div>
+    <div id="tapDot"></div>
+    <div id="dragSize"></div>
+  </div>
 
   <div class="bar" id="topbar">
     <div id="topline">
       <span class="dot" id="trackDot"></span>
       <span id="trackTxt">Initialising…</span>
-      <button id="exitBtn">✕</button>
     </div>
     <div id="subTxt">—</div>
   </div>
@@ -345,6 +354,31 @@ function medianDepth(depthInfo, nx, ny, nw, nh, samples = 10) {
   return vals.length % 2 ? vals[k] : (vals[k - 1] + vals[k]) / 2;
 }
 
+/** Richer version of the above: returns the sorted valid samples so callers can
+ *  ask for percentiles, not just the median.
+ *
+ *  Why percentiles matter here: for an isolated object against a far background,
+ *  the object's pixels are the NEAR ones. If a box includes background, the
+ *  sample set is bimodal -- a near cluster (object) and a far cluster (wall).
+ *  The median can land in between, or in the wrong cluster entirely. A low
+ *  percentile is biased toward the near cluster, i.e. toward the object, so
+ *  comparing the two tells us whether the box is contaminated. */
+function depthSamples(depthInfo, nx, ny, nw, nh, samples = 12) {
+  const vals = [];
+  for (let i = 0; i < samples; i++) {
+    for (let j = 0; j < samples; j++) {
+      const u = nx + nw * (i + 0.5) / samples;
+      const v = ny + nh * (j + 0.5) / samples;
+      if (u < 0 || u > 1 || v < 0 || v > 1) continue;
+      let m; try { m = depthInfo.getDepthInMeters(u, v); } catch (e) { continue; }
+      if (typeof m === 'number' && isFinite(m) && m > 0) vals.push(m);
+    }
+  }
+  vals.sort((a, b) => a - b);
+  return { vals, coverage: vals.length / (samples * samples) };
+}
+const pct = (sorted, p) => sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] : null;
+
 function fovOf(view) {
   const p = view.projectionMatrix;
   return { tanHalfX: 1 / p[0], tanHalfY: 1 / p[5] };
@@ -409,14 +443,24 @@ function buildReport() {
 
   if (mode === 'box') {
     head(`box measurements — ${boxes.length}`);
-    if (!boxes.length) { note('Drag a rectangle around one object. Distance is read from its centre.'); return R; }
+    if (!boxes.length) {
+      note('Drag a rectangle around one object, OR tap one corner then the opposite corner. Depth is read from the centre of the box.');
+      return R;
+    }
     boxes.forEach((b, i) => {
-      head(`box ${i + 1}${b.label ? ' · ' + b.label : ''}`);
-      row('distance', b.dist.toFixed(2) + 'm');
+      head(`box ${i + 1}`);
+      row('distance (centre)', b.dist.toFixed(2) + 'm');
+      if (b.near != null) row('nearest cluster', b.near.toFixed(2) + 'm', b.offCentre ? 'bad' : '');
       row('width', cm(b.w)); row('height', cm(b.h));
       row('size bucket', b.bucket);
+      row('depth coverage', (b.coverage * 100).toFixed(0) + '%', b.coverage < 0.4 ? 'warnrow' : '');
+      if (b.offCentre) {
+        note('The box centre reads notably farther than the nearest surface inside the box. That usually means the centre is looking PAST the object at the background — recentre the box so the object fills its middle, then remeasure.');
+      } else if (b.spread > 0.25) {
+        note('Wide depth spread in the centre patch — it is probably straddling the object edge and the background. Tighten the box around the object.');
+      }
     });
-    note('Box sizing assumes the object roughly faces you. Viewed at a steep angle it will read small.');
+    note('Box sizing assumes the object roughly faces you. Viewed at a steep angle it reads small.');
     return R;
   }
 
@@ -626,34 +670,99 @@ function drawDetections() {
 }
 
 // ============================ box-drag mode ============================
+// Two ways to define a box, because a sustained drag is awkward one-handed while
+// also holding the phone steady:
+//   DRAG      press, move, release
+//   TWO-TAP   tap one corner, tap the opposite corner
+// A release with almost no movement is treated as a tap, so both work without a
+// mode switch.
 let dragging = false, dragA = null, dragB = null, pendingBox = null;
+let boxTapA = null;
 const dragLayer = el('dragLayer'), dragRect = el('dragRect');
+const tapDot = el('tapDot'), dragSize = el('dragSize');
+const TAP_SLOP = 18;      // px of movement below which a gesture counts as a tap
+const MIN_BOX  = 40;      // px, smallest box worth measuring
 
 function ptFrom(e) { return { x: e.clientX, y: e.clientY }; }
+
 dragLayer.addEventListener('pointerdown', e => {
   if (mode !== 'box') return;
-  dragging = true; dragA = ptFrom(e); dragB = dragA;
-  dragRect.style.display = 'block'; updateDragRect();
-  dragLayer.setPointerCapture(e.pointerId);
+  e.preventDefault();
+  dragging = true;
+  dragA = ptFrom(e); dragB = dragA;
+  try { dragLayer.setPointerCapture(e.pointerId); } catch (_) {}
+  if (boxTapA) { drawPending(boxTapA, dragB); }   // second tap of a two-tap box
 });
+
 dragLayer.addEventListener('pointermove', e => {
-  if (!dragging) return; dragB = ptFrom(e); updateDragRect();
+  if (!dragging || mode !== 'box') return;
+  e.preventDefault();
+  dragB = ptFrom(e);
+  drawPending(boxTapA || dragA, dragB);
 });
+
+dragLayer.addEventListener('pointercancel', () => {
+  // Should no longer fire now that touch-action:none is set, but if it does the
+  // gesture is dead -- reset rather than committing a bogus tiny box.
+  dragging = false; hidePending();
+  setHint('Gesture interrupted — try again.');
+});
+
 dragLayer.addEventListener('pointerup', e => {
-  if (!dragging) return;
-  dragging = false; dragRect.style.display = 'none';
-  const x = Math.min(dragA.x, dragB.x), y = Math.min(dragA.y, dragB.y);
-  const w = Math.abs(dragB.x - dragA.x), h = Math.abs(dragB.y - dragA.y);
-  if (w < 25 || h < 25) { setHint('Box too small — drag a bigger rectangle.'); return; }
-  // hand to the render loop; depth must be read against a live XR frame
+  if (!dragging || mode !== 'box') return;
+  e.preventDefault();
+  dragging = false;
+  dragB = ptFrom(e);
+  const moved = Math.hypot(dragB.x - dragA.x, dragB.y - dragA.y);
+
+  if (moved <= TAP_SLOP) {
+    // ---- tap ----
+    if (!boxTapA) {
+      boxTapA = dragB;
+      tapDot.style.display = 'block';
+      tapDot.style.left = boxTapA.x + 'px';
+      tapDot.style.top = boxTapA.y + 'px';
+      dragRect.style.display = 'none'; dragSize.style.display = 'none';
+      setHint('Now tap the OPPOSITE corner.');
+      return;
+    }
+    commitBox(boxTapA, dragB);
+    boxTapA = null; hidePending();
+    return;
+  }
+
+  // ---- drag ----
+  commitBox(boxTapA || dragA, dragB);
+  boxTapA = null; hidePending();
+});
+
+function drawPending(a, b) {
+  const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+  const w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y);
+  dragRect.style.display = 'block';
+  dragRect.style.left = x + 'px'; dragRect.style.top = y + 'px';
+  dragRect.style.width = w + 'px'; dragRect.style.height = h + 'px';
+  dragSize.style.display = 'block';
+  dragSize.style.left = (x + w / 2) + 'px';
+  dragSize.style.top = (y + h / 2) + 'px';
+  dragSize.textContent = `${Math.round(w)}×${Math.round(h)}px`;
+}
+function hidePending() {
+  dragRect.style.display = 'none';
+  dragSize.style.display = 'none';
+  tapDot.style.display = 'none';
+}
+
+function commitBox(a, b) {
+  const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+  const w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y);
+  if (w < MIN_BOX || h < MIN_BOX) {
+    setHint(`Box too small (${Math.round(w)}×${Math.round(h)}px) — needs ${MIN_BOX}px each way.`);
+    return;
+  }
+  // handed to the render loop; depth can only be read against a live XR frame
   pendingBox = { nx: x / innerWidth, ny: y / innerHeight, nw: w / innerWidth, nh: h / innerHeight };
   setHint('Measuring…');
-});
-function updateDragRect() {
-  const x = Math.min(dragA.x, dragB.x), y = Math.min(dragA.y, dragB.y);
-  dragRect.style.left = x + 'px'; dragRect.style.top = y + 'px';
-  dragRect.style.width = Math.abs(dragB.x - dragA.x) + 'px';
-  dragRect.style.height = Math.abs(dragB.y - dragA.y) + 'px';
 }
 
 function processPendingBox(frame, view, depthInfo) {
@@ -662,13 +771,37 @@ function processPendingBox(frame, view, depthInfo) {
     setHint('Box mode needs depth-sensing, which this session did not grant.');
     return;
   }
-  // CENTRE 40% only — the object's silhouette blends into background depth
-  const d = medianDepth(depthInfo, b.nx + b.nw * .3, b.ny + b.nh * .3, b.nw * .4, b.nh * .4, 10);
-  if (d == null) { setHint('No usable depth in that area — try closer, or a less glossy surface.'); return; }
+
+  // Primary: centre 40% only. The object's silhouette blends its depth with the
+  // background's, so edges are the worst place to sample.
+  const centre = depthSamples(depthInfo, b.nx + b.nw * .3, b.ny + b.nh * .3, b.nw * .4, b.nh * .4, 10);
+  if (centre.coverage < 0.15) {
+    setHint('No usable depth in the centre of that box — get closer, or pick a less glossy surface.');
+    return;
+  }
+  const d = pct(centre.vals, 0.5);
+
+  // Cross-check: the nearest quartile across the WHOLE box. For an isolated
+  // object this approximates the object's own distance. If the centre reading is
+  // much farther than that, the centre is probably looking past the object at
+  // the background -- which is exactly the "is my box centred on the object?"
+  // failure, and the user can't otherwise tell it happened.
+  const whole = depthSamples(depthInfo, b.nx, b.ny, b.nw, b.nh, 12);
+  const near = pct(whole.vals, 0.2);
+  const offCentre = (near != null && d / near > 1.25);
+
+  // Spread within the centre region: a wide spread means the centre patch itself
+  // straddles object and background.
+  const q1 = pct(centre.vals, 0.25), q3 = pct(centre.vals, 0.75);
+  const spread = (q1 && q3 && d) ? (q3 - q1) / d : 0;
+
   const { tanHalfX, tanHalfY } = fovOf(view);
   const w = 2 * d * tanHalfX * b.nw, h = 2 * d * tanHalfY * b.nh;
-  boxes.push({ w, h, dist: d, bucket: bucketFor(Math.max(w, h)) });
-  setHint('');
+  boxes.push({
+    w, h, dist: d, near, bucket: bucketFor(Math.max(w, h)),
+    offCentre, spread, coverage: centre.coverage
+  });
+  setHint(offCentre ? 'Centre may be sampling background — see warning below.' : '');
 }
 
 // ============================ session ============================
@@ -789,7 +922,6 @@ function exitAR() {
   }, 400);
 }
 ['click', 'pointerup'].forEach(ev => {
-  el('exitBtn').addEventListener(ev, e => { e.stopPropagation(); exitAR(); });
   el('endBtn').addEventListener(ev, e => { e.stopPropagation(); exitAR(); });
 });
 
@@ -872,6 +1004,16 @@ function onFrame(t, frame) {
 
   if (pendingBox && view) processPendingBox(frame, view, depthInfo);
 
+  // Live centre-depth readout in Box mode: lets you confirm depth is actually
+  // resolving on the object BEFORE committing a box, rather than finding out
+  // afterwards from a warning.
+  if (mode === 'box' && depthInfo) {
+    const c = medianDepth(depthInfo, 0.45, 0.45, 0.10, 0.10, 6);
+    el('subTxt').textContent = c != null
+      ? `centre depth ${c.toFixed(2)}m — aim this at the object, then drag or two-tap`
+      : 'centre depth: no data here (too far / too glossy / too dark)';
+  }
+
   if (detEnabled && camAccess && cocoModel && view) {
     runDetection(view, renderer.getContext(), depthInfo);
     drawDetections();
@@ -894,10 +1036,14 @@ function applyModeUI() {
     mode === 'rect'   ? 'Tap the 4 corners of one flat face.' :
     mode === 'chain'  ? 'Tap points along a path.' :
     mode === 'height' ? 'Tap the top surface, then the floor directly below.' :
-                        'Drag a rectangle around one object. Depth is read from its centre.'
+                        'Drag a box around the object, or tap one corner then the opposite one.'
   );
 }
-function selMode(m) { mode = m; clearAll(); applyModeUI(); }
+function selMode(m) {
+  mode = m; clearAll(); applyModeUI();
+  boxTapA = null; hidePending();
+  if (m !== 'box') updateSubText();
+}
 el('mRect').addEventListener('click', () => selMode('rect'));
 el('mChain').addEventListener('click', () => selMode('chain'));
 el('mHeight').addEventListener('click', () => selMode('height'));
